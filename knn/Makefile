@@ -113,6 +113,10 @@ CFLAGS = $(OPT) \
 LDFLAGS = -lm -fopenmp
 
 PROFILING_FLAGS = -g -pg
+# MinGW-w64: with PIE/ASLR gprof reports an empty profile
+ifeq ($(OS),Windows_NT)
+PROFILING_FLAGS += -no-pie
+endif
 PROFILING = gprof -b
 
 #SRCS = knn.c utils.c timer.c io.c features.c main.c
