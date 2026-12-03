@@ -131,9 +131,105 @@ The gprof columns are from the summary table above.
 
 ## Roofline with Intel Advisor (checkpoint 1.1)
 
-### Viewing the figures on Windows (TO BE REVIEWED)
+Advisor roofline analysis (survey + trip counts and FLOP) of the same 12 configurations, collected by [`scripts/profile_intel.py`](../scripts/profile_intel.py) and summarised by [`scripts/roofline.py`](../scripts/roofline.py):
 
-The repository does not contain an existing command for opening Advisor's HTML reports in Microsoft Edge or rendering the Graphviz diagrams. Run these commands from the repository root in PowerShell.
+```sh
+python scripts/profile_intel.py --all --no-vtune   # collect (slow: the FLOP pass runs the program instrumented)
+python scripts/roofline.py --all                   # tables and charts from the collected results
+```
+
+The program is built with `-O2 -g` (single thread, original code).
+Outputs:
+
+- [`results/roofline.csv`](roofline.csv): FLOP, GFLOPS, memory traffic and arithmetic intensity (AI) of every loop above 1 % of the time.
+- [`results/roofs.csv`](roofs.csv): the machine roofs measured by Advisor, per run and their median.
+- Charts: [WISDM](figures/roofline_wisdm.svg), [PAMAP2](figures/roofline_pamap2.svg) (median roofs, single-threaded).
+- Per configuration, in `results/profiling/<config>/` (not in git): `advisor_roofline.html` (interactive chart) and `advisor_survey_full.csv`.
+
+![Roofline WISDM](figures/roofline_wisdm.svg)
+![Roofline PAMAP2](figures/roofline_pamap2.svg)
+
+### Machine roofs (single thread, median of the 12 runs)
+
+| Roof | Value |
+|---|---|
+| Scalar add peak | 10.1 GFLOPS |
+| DP / SP vector FMA peak | 75.4 / 154.5 GFLOPS |
+| L1 / L2 / L3 bandwidth | 465 / 194 / 54 GB/s |
+| DRAM bandwidth | 23.4 GB/s |
+
+Advisor measures the roofs again on every run.
+In ten runs the compute roofs agree within about 15 % (the L3 bandwidth varies more, 42–62 GB/s).
+The two WISDM k = 3 runs (the first ones collected) measured some roofs much lower, mainly the bandwidths (DRAM about 4–5 GB/s instead of 23; the double run also has its compute roofs about 40 % lower), which points to the laptop being in a lower power state at the time.
+This is also why the WISDM k = 3 loops sit lower in the WISDM chart: the PAMAP2 k = 3 loops, measured at normal roofs, reach the same performance as k = 5.
+
+### Hot loops
+
+| Loop | Share of time | AI float / double (FLOP/byte) | Performance | Bound |
+|---|---|---|---|---|
+| Distance, feature loop (`get_*_NN`, inner `j` loop) | 24–68 % | 0.375 / 0.19 | 6–18 GFLOPS (about 10 at normal roofs) | **Scalar compute** (on the scalar add roof) |
+| Distance, training loop (`get_*_NN`, outer `i` loop: `sqrt`, store) | 2–13 % | 0.16 / 0.10 | 0.2–1.6 GFLOPS | Latency (few FLOPs) |
+| k-nearest selection (`select_*_nearest`) | 5–67 % (largest for k = 20) | 0.25 / 0.12 | 0.3–2 GFLOPS | Latency and branches (compares, few FLOPs) |
+
+The FLOP counts are exact: for WISDM the feature loop performs 3.012 GFLOP = m × n × d × 3 (subtract, multiply, add) = 3163 × 7383 × 43 × 3.
+The AI follows from the code: per feature it loads two values (8 B in float, 16 B in double) for 3 FLOP.
+
+### Main observations
+
+- **No loop is vectorised.** Advisor reports only scalar SSE2 code ("Time in scalar code: 100 %").
+  GCC does not vectorise the `distance += diff * diff` reduction at `-O2` because that would change the order of the floating-point additions; it needs `-ffast-math`/`-fassociative-math` (or an explicit OpenMP `simd reduction`), which may change the results in the last bits.
+- **The distance loop is compute-bound on scalar code, not memory-bound.**
+  It sits on the scalar add roof (about 10 GFLOPS), while at AI = 0.375 the L1 and L2 roofs allow 174 and 73 GFLOPS.
+  The training set (1.3–4.5 MB) stays in the cache hierarchy between test instances, so DRAM is not the limit.
+- **Headroom for checkpoint 1.3:** vectorising the feature loop could raise it towards the L2/L3 bandwidth roofs (about 20–70 GFLOPS single-threaded at AI = 0.375), and threads multiply both roofs.
+  Single-pass selection removes most of the k = 20 selection cost, which no roofline helps with (it is not FLOP-bound).
+- **float doubles the AI** of the distance loop (half the bytes per feature) but it does not run faster on this scalar code, matching the gprof and VTune timings.
+
+### Limitations
+
+- GFLOPS = exact FLOP count / sampled time per loop. With runs of 0.2–0.6 s the time per loop has the same ±10–20 % error as the VTune percentages, so some points appear slightly above the scalar add roof (which also counts only additions, while the loop also multiplies).
+  The AI (x axis) is exact; the performance (y axis) is approximate.
+- The roofs vary with the laptop's power state (see above); the charts use the median.
+- The earlier note that the Advisor roofline was empty on Windows/MinGW is out of date: since the build adds `-no-pie -Wl,--export-all-symbols` (see [`scripts/common.py`](../scripts/common.py)) the collection works, but the default survey CSV leaves out the FLOP columns, hence `roofline.py` exports it with `--show-all-columns`.
+
+## Code regions to migrate to a hardware accelerator (checkpoint 1.1)
+
+### Candidates
+
+Shares of the kNN time (VTune, I/O excluded); the FPGA scenario of checkpoints 2 and 3 is WISDM, k = 3, float.
+
+| Region | Share | Suitability for an FPGA |
+|---|---|---|
+| Distance computation (`get_*_NN`) | 38–100 %; **91–92 %** in the FPGA scenario | **High.** n independent distances, each a reduction over d features: regular, data-parallel, no branches, fixed sizes known at compile time |
+| k-nearest selection (`select_*_nearest`) | 0–62 %; **8–9 %** in the FPGA scenario | **High when fused with the distances.** k = 3 is a small sorted buffer of 3 registers updated as each distance arrives; it avoids sending n distances back to the CPU |
+| Plurality vote | not sampled (< 1 %) | Trivial; can go either way, on the FPGA it reduces the output to 1 class ID |
+| Normalisation of the test instance (`minmax_normalize_point`) | not sampled (< 1 %) | Low gain; d operations per instance |
+| File reading (`read_data_points`) | 7–33 % of the total time | **Not a candidate:** one-off initialisation, text parsing in the C library, and not part of the streaming inference |
+
+### Selected region
+
+**`knn_classifyinstance` without the normalisation: distance computation fused with the k-nearest selection (and the vote).**
+The CPU reads the files, normalises each arriving test instance and sends it to the accelerator; the accelerator returns its class.
+
+Justification:
+
+- **It covers almost all the inference time.** In the FPGA scenario distances plus selection are about 100 % of the kNN time measured by VTune, so Amdahl's law does not limit the speedup of the inference loop.
+- **The data movement per instance is small and the training set is reused.**
+  From the [task graph](figures/task_graph_knn.svg): each test instance is d × 4 B = 172 B in and 1 B (class ID) out, while the n distances (17 KB for n = 4336) never leave the accelerator if the selection is fused.
+  The training set (n × d × 4 B = 4336 × 43 × 4 B ≈ 728 KiB in float) is loaded once and read for every instance, so it should stay in on-chip memory.
+  Whether it fits depends on the board (for example a Zynq-7020 has about 630 KB of BRAM, so it would need FP16 or partial streaming from DDR, while UltraScale+ parts with URAM fit it).
+- **On the CPU this region is limited by scalar compute** (roofline above), the kind of limit that an FPGA removes with many parallel subtract/multiply/add units: for example one unit per feature and an adder tree, pipelined to accept one training point per clock cycle.
+- **The selection is cheap in hardware for k = 3** (3 compare-and-shift stages) but costly as a separate pass on the CPU for larger k.
+
+Points to watch in checkpoint 2:
+
+- An adder tree changes the order of the floating-point additions, as vectorisation does, so results must be checked against the reference classifications (`key-*.dat`); ties between equal distances must keep the original order (lowest index first).
+- The square root is not needed to rank neighbours (`USE_SQRT=0`), which saves a costly operator in hardware.
+- The per-call overhead (CPU ↔ FPGA transfer and start) is paid per instance in the streaming scenario, so it must be measured and compared with the about 0.1 ms software inference time.
+
+### Viewing the reports and figures on Windows
+
+Run these commands from the repository root in PowerShell.
 
 To open an Advisor roofline report in Microsoft Edge (adjust the configuration folder as needed):
 
