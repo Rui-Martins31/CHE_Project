@@ -38,6 +38,9 @@ MATH_TYPE ?= 1
 
 READ ?= 4
 
+# Queries classified in one pass over the training set.
+KNN_BATCH ?= 256
+
 #compiler optimizations
 OPT ?= -O2
 
@@ -91,6 +94,7 @@ TARGET = $(BIN_DIR)$(PATH_SEP)$(PROGNAME)
 
 CC = gcc
 CFLAGS = $(OPT) \
+	-fopenmp \
 	-I$(INCLUDES) \
 	-Wall -Wextra -std=gnu99 \
 	-D K=$(K) \
@@ -102,10 +106,11 @@ CFLAGS = $(OPT) \
 	-D NUM_FEATURES=$(NUM_FEATURES) \
 	-D SCENARIO_FEATURES=$(SCENARIO_FEATURES) \
 	-D READ=$(READ) -D DIMEM=0 -D VERIFY=0 -D STREAMING=1 -D NORMALIZE=1 \
+	-D KNN_BATCH=$(KNN_BATCH) \
 	-D TRAIN_PATH=\"$(TRAIN_PATH)\" \
 	-D TEST_PATH=\"$(TEST_PATH)\"
 
-LDFLAGS = -lm
+LDFLAGS = -lm -fopenmp
 
 PROFILING_FLAGS = -g -pg
 # MinGW-w64: with PIE/ASLR gprof reports an empty profile
