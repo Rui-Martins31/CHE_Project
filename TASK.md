@@ -1,11 +1,12 @@
 # Tasks
 
-Checklist of the project steps from the statement ([docs/Project-kNN-M.EIC-CHE-2026-27.pdf](docs/Project-kNN-M.EIC-CHE-2026-27.pdf)).
+Checklist of the project steps from the statement ([docs/Project-kNN-M.EIC-CHE-2026-27.pdf](docs/Project-kNN-M.EIC-CHE-2026-27.pdf)) and, from checkpoint 2 onwards, the low-precision formats request ([docs/low-precision-requirements.md](docs/low-precision-requirements.md)).
 Mark a task as done by changing `- [ ]` to `- [x]`.
 
 Rules that apply to every step:
 
-- The kNN must stay **exact**: classifications must match the original code (check against `key-READ1-k*.dat`).
+- The double and float versions must stay **exact**: classifications must match the original code (check against `key-READ1-k*.dat`).
+  The low-precision versions (FP16, BF16, FP8, FP4) are not exact: report their accuracy and their agreement with the double version instead.
 - Streaming scenario: instances to classify arrive one at a time.
 - Report the important experiments even when they do not improve time, power or energy.
 
@@ -52,9 +53,45 @@ Use both scenarios: WISDM and PAMAP2 (K = 3, 5, 20; float and double).
 - [ ] Show the position of each version in the Roofline model
 - [ ] Fill the final table: throughput (inferences/s) and energy efficiency (inferences/mJ) for each scenario and K
 
+## Change of objectives: low-precision floating-point formats (checkpoint 2 onwards)
+
+New request from the professors (December 2026). It changes the objectives from checkpoint 2 onwards; checkpoint 1 (1.1, 1.2, 1.3) is not affected.
+Details, design decisions and open questions in [docs/low-precision-requirements.md](docs/low-precision-requirements.md).
+Formats: FP16, BF16, FP8 (E4M3 and/or E5M2), FP4 (E2M1). Scenarios: WISDM and PAMAP2, K = 3, 5, 20.
+
+### Requirements and design
+
+- [x] Record the request and derive the requirements ([docs/low-precision-requirements.md](docs/low-precision-requirements.md))
+- [ ] Meet the professors and answer the open questions (which parts of checkpoints 2 and 3 change, mixed precision, FP8 variant, rescaling, emulation)
+- [ ] Decide the precision of each step: storage, difference/square, accumulation, selection
+- [ ] Decide rounding mode and overflow behaviour
+
+### Libraries
+
+- [ ] Survey C/C++ libraries for FP16, BF16, FP8 and FP4 (operations needed: conversion, subtraction, multiplication, addition, comparison)
+- [ ] Choose and justify the library (or own implementation) for each format
+
+### Implementation
+
+- [ ] Add the formats as code variants (`DT` values, separate storage and accumulator types)
+- [ ] Convert the training and test data to each format
+- [ ] Compute the distances in each format
+- [ ] Check that double and float are still exact
+
+### Evaluation on the CPU
+
+- [ ] Accuracy and agreement with double for each format, scenario and K
+- [ ] Memory footprint of the training set for each format
+- [ ] Execution time, power and energy for each format
+
+### Evaluation on the FPGA
+
+- [ ] Choose at least one format for the FPGA and justify it (accuracy vs. hardware cost)
+- [ ] Report its FPGA resources, maximum clock frequency and latency
+
 ## Checkpoint 2: ARM + FPGA SoC (baseline)
 
-Scenario: WISDM, K = 3, float.
+Scenario: WISDM, K = 3, float (to be revised with the low-precision request above).
 
 ### 2.1 Offload to the FPGA
 

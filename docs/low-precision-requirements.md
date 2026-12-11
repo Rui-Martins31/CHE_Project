@@ -1,0 +1,91 @@
+# Low-precision floating-point formats: requirements
+
+New assignment from the professors (December 2026), replacing part of the original project plan from checkpoint 2 onwards (checkpoint 1 is not affected).
+This document records what was asked, what it means for the project and what is still to be confirmed.
+The task checklist is in [TASK.md](../TASK.md#low-precision-floating-point-formats).
+
+## Summary
+
+The professors suggested building versions of the kNN that use 16, 8 and 4-bit floating-point formats (FP16, BF16, FP8 and FP4), using existing C/C++ libraries for the formats and their operations.
+For each format, the training and test data are converted, the computation is done in that format, and the accuracy (WISDM and PAMAP2) and CPU performance are measured.
+At least one format is then evaluated on the FPGA for performance and resources.
+The professors offered an online meeting to discuss the request.
+
+References for the formats: [FP16](https://en.wikipedia.org/wiki/Half-precision_floating-point_format), [BF16](https://en.wikipedia.org/wiki/Bfloat16_floating-point_format), [FP8 and FP4 (minifloats)](https://en.wikipedia.org/wiki/Minifloat).
+
+## Requirements
+
+| ID | Requirement | Source |
+|---|---|---|
+| LP-1 | Versions of the kNN using 16-bit (FP16, BF16), 8-bit (FP8) and 4-bit (FP4) floating-point formats | Request |
+| LP-2 | Find C/C++ libraries that implement these formats and the operations the kNN needs; justify the choice | Request |
+| LP-3 | Convert the training and test data to each format | Request |
+| LP-4 | Perform the kNN operations (at least the distance computation) in each format | Request |
+| LP-5 | Report the accuracy for WISDM and PAMAP2 with each format | Request |
+| LP-6 | Evaluate the CPU performance of each format | Request |
+| LP-7 | Choose at least one format and evaluate its performance and resources on the FPGA | Request |
+| LP-8 | Keep the existing configurations: K = 3, 5, 20; double and float remain the reference versions | Project statement |
+
+## Formats
+
+| Format | Sign-exponent-mantissa bits | Largest finite value | Spacing of values just above 1.0 | Notes |
+|---|---|---|---|---|
+| FP16 (IEEE 754 half) | 1-5-10 | 65504 | 2⁻¹⁰ ≈ 0.001 | |
+| BF16 | 1-8-7 | ≈ 3.4 × 10³⁸ | 2⁻⁷ ≈ 0.008 | Same range as float, less precision |
+| FP8 E4M3 | 1-4-3 | 448 | 2⁻³ = 0.125 | Common FP8 variant (no infinities in the OCP definition) |
+| FP8 E5M2 | 1-5-2 | 57344 | 2⁻² = 0.25 | The other common FP8 variant |
+| FP4 E2M1 | 1-2-1 | 6 | 0.5 | Only ±{0, 0.5, 1, 1.5, 2, 3, 4, 6} |
+
+## What this means for the kNN
+
+- **Results are no longer exact.**
+  The original rule (classifications must match `key-READ1-k*.dat`) applies only to the double and float versions.
+  For the low-precision versions we report:
+  - the accuracy against the true labels (already printed by the program, `ACCURACY=1`);
+  - the agreement with the double version (share of test instances given the same class).
+- **Normalized features lie in [0, 1].**
+  With few mantissa bits the features collapse into a handful of values (FP4 keeps only 0, 0.5 and 1 in that range), so a large accuracy loss is expected for FP8 and FP4.
+  That is a valid result and must be reported.
+- **The distance sum can overflow the format.**
+  The squared Euclidean distance sums 43 (WISDM) or 90 (PAMAP2) terms of up to 1 each, which exceeds FP4's maximum (6) and approaches FP8 E4M3's (448).
+  The precision of each step must therefore be stated explicitly:
+
+  | Step | Options |
+  |---|---|
+  | Storage of training and test features | low-precision format |
+  | Normalization of the test instance | float, then convert (test data arrives not normalized) |
+  | Difference and square | low-precision format, or converted to a wider type |
+  | Accumulation of the distance | low-precision format, or a wider type (FP16/FP32) |
+  | Comparison and k-nearest selection | type of the accumulator |
+
+  "Pure" (every operation in the format) and "mixed" (low-precision storage, wider accumulator) versions can both be evaluated; mixed precision is how ML hardware normally uses FP8 and FP4.
+- **The square root is not needed** (`USE_SQRT=0`): it does not change which neighbours are nearest, and low-precision libraries rarely provide it.
+- **Rounding and overflow behaviour** (round to nearest even vs truncation; saturate vs infinity) must be chosen and documented, since they affect accuracy.
+- **The CPU has no native FP16/BF16/FP8/FP4 arithmetic** (Intel Core Ultra 7 265H: only fast FP16/BF16 conversion through F16C and AVX-NE-CONVERT).
+  Arithmetic is emulated, so the low-precision versions may well be slower than float on this CPU; the gain to look for is the smaller memory footprint.
+  This is exactly why the FPGA, where custom-width arithmetic is cheap, is the interesting target.
+
+## Relation to the existing checkpoints
+
+| Checkpoint | Status |
+|---|---|
+| 1.1 Profiling | Not affected; its hotspot (distance loop in `get_*_NN`) is the code to convert |
+| 1.2 Code versions × gcc flags | Not affected (double and float only) |
+| 1.3 CPU optimizations | Not affected (double and float only); the CPU evaluation of the formats is part of the checkpoint 2 work |
+| 2 and 3 ARM + FPGA | To be confirmed: the request still asks for one format on the FPGA (LP-7), possibly reduced to a Vitis HLS evaluation (resources, latency, clock) of the distance kernel without the full ARM + FPGA system |
+
+## Metrics per format, scenario and K
+
+- Accuracy (%) and agreement with double (%)
+- Execution time and throughput (inferences/s)
+- Power, energy, energy efficiency (inferences/mJ)
+- Memory footprint of the training set (bytes)
+- FPGA, for the chosen format: resources (LUT, FF, DSP, BRAM), maximum clock frequency, latency (clock cycles)
+
+## Open questions for the professors
+
+1. Which parts of checkpoints 2 and 3 does this replace? Is a Vitis HLS evaluation of the distance kernel (resources, latency, clock) enough for LP-7, or is the full ARM + FPGA system still expected?
+2. Is mixed precision (low-precision storage, wider accumulator) acceptable, or must every operation be in the target format?
+3. Which FP8 variant: E4M3, E5M2, or both?
+4. If FP4 (or FP8) loses most of the accuracy, is it acceptable to rescale or re-center the features to make better use of the format?
+5. Is emulated arithmetic acceptable for the CPU performance results, given the CPU has no native support for these formats?
