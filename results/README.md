@@ -339,11 +339,9 @@ The CSV keeps the median of each metric over the 10 runs, and the per-run times,
 
 ### Running
 
-From the repository root, with the laptop **on AC power**, other programs closed and the machine left alone:
+From the repository root, with the Python environment active (see [Python scripts](../README.md#python-scripts) for the one-time setup), the laptop **on AC power**, other programs closed and the machine left alone:
 
 ```sh
-pip install matplotlib                                    # once
-
 # a short trial first (192 configurations, about 1.5 hours): -O2, -O3, -Ofast, each with and without -march=native
 python scripts/run_experiments.py --opt O2 O3 Ofast --lto 0 --out results/trial.csv
 

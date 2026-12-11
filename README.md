@@ -18,7 +18,8 @@ The goal is to accelerate the `knn_classifyinstance` function ([knn/src/knn.c](k
 │   ├── build/            # object files (ignored)
 │   └── run/              # working dir for profiling runs (ignored)
 ├── scripts/              # helper scripts (benchmarking, profiling, plots, ...)
-└── results/              # measurements and profiling reports
+├── results/              # measurements and profiling reports
+└── requirements.txt      # Python packages for the scripts
 ```
 
 ## Datasets
@@ -82,3 +83,19 @@ make run SCENARIO=wisdm K=5 DT=2   # K = 3/5/7/20, DT: 1 = double, 2 = float
 
 Other variables you can override: `READ`, `SPECIALIZED`, `USE_SQRT`, `OPT` (e.g. `OPT=-O3`), and `DATA_DIR` (to use datasets stored elsewhere).
 Makefile targets: `clean`, `cleanall`, `comp`, `run`, `comprofiling`, `runprofiling`.
+
+## Python scripts
+
+The scripts in `scripts/` need Python 3 and the packages in [requirements.txt](requirements.txt) (matplotlib, for the charts).
+Install them once in a virtual environment in the repository root (`.venv/` is ignored by git):
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+Activate the environment in every new terminal before running a script (`.\.venv\Scripts\Activate.ps1` in PowerShell, `source .venv/Scripts/activate` in Git Bash), or select `.venv\Scripts\python.exe` as the interpreter in VS Code (*Python: Select Interpreter*).
+If PowerShell refuses to run the activation script, allow local scripts once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+`requirements.txt` pins the versions used with Python 3.14. With an older Python, if some of them do not install, `pip install matplotlib` is enough.
