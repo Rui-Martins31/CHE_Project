@@ -1,0 +1,36 @@
+digraph TaskGraph {
+  graph [rankdir=TB, labelloc=t, label="kNN task graph and data dependencies\n(per test instance; n = training instances, d = features)", fontname="Arial", fontsize=16, nodesep=0.45, ranksep=0.65, compound=true];
+  node [shape=box, style="rounded,filled", fontname="Arial", fontsize=10, color="#52769b", fillcolor="#eef4fb"];
+  edge [fontname="Arial", fontsize=9, color="#52616b", arrowsize=0.8];
+
+  // one-off initialisation, outside the timed kNN loop
+  subgraph cluster_init {
+    label="Initialisation (once, not timed)"; fontname="Arial"; fontsize=11; style="dashed,rounded"; color="#999999";
+    files [label="Training file\ntrain2_norm.dat", shape=note, fillcolor="#f2f2f2", color="#888888"];
+    read [label="Read files\nread_data_points\n(text parsing)", fillcolor="#f2f2f2", color="#888888"];
+  }
+  files -> read;
+
+  training [label="Training set\nn × d features + n class IDs\n(read-only, reused by every instance)", shape=cylinder, fillcolor="#e5f2e5", color="#558255"];
+  minmax [label="min / max\nd values each\n(min.dat, max.dat)", shape=cylinder, fillcolor="#e5f2e5", color="#558255"];
+  instance [label="Test instance\nd raw features\n(arrives one at a time)", shape=note, fillcolor="#e5f2e5", color="#558255"];
+
+  normalize [label="Normalize instance\nminmax_normalize_point\nd operations"];
+  distance [label="Distance computation\nn distances, each a sum over d features"];
+  selection [label="Select k nearest\nretain k (distance, class ID) pairs"];
+  vote [label="Plurality vote\nproduce one class ID"];
+  store [label="Store / emit result\none class ID", shape=box3d];
+
+  read -> training [label="WISDM n = 7383, d = 43; PAMAP2 n = 6186, d = 90"];
+  training -> distance [label="Training feature matrix (n × d × element size):\nWISDM 1,269,876 B (float), 2,539,752 B (double)\nPAMAP2 2,226,960 B (float), 4,453,920 B (double)"];
+  instance -> normalize [label="Raw test vector (d × element size):\nWISDM 172 B (float), 344 B (double)\nPAMAP2 360 B (float), 720 B (double)"];
+  minmax -> normalize [label="2 × d × element size:\nWISDM 344 B (float), 688 B (double)\nPAMAP2 720 B (float), 1,440 B (double)"];
+  normalize -> distance [label="Normalized test vector:\nsame size as the raw vector"];
+  distance -> selection [label="n distances (n × element size):\nWISDM 29,532 B (float), 59,064 B (double)\nPAMAP2 24,744 B (float), 49,488 B (double)"];
+  selection -> vote [label="k (distance, class ID) pairs;\nfor K=3: 15 B (float) or 27 B (double)\n(class ID is int8_t)"];
+  vote -> store [label="1 class ID = 1 B (int8_t)"];
+
+  parallel [shape=plaintext, fontname="Arial", fontsize=10, label="Streaming: instances arrive and are classified\none after another, so the parallelism is inside one instance.\nThe n distance computations are independent of each other\n(each is a reduction over d features).\nSelecting the k nearest depends on all n distances, but it can be\nsplit into partial top-k selections that are merged at the end."];
+  parallel -> distance [style=dashed, arrowhead=none];
+  {rank=same; distance; parallel}
+}

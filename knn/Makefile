@@ -22,8 +22,9 @@
 #define SCENARIO_FEATURES 1 or 2
 #define NUM_FEATURES 43 or 90
 
-# the path to the datasets folder (absolute, so the binary can run from any directory)
-DATA_DIR ?= $(abspath $(CURDIR)/../data)
+# Path to the datasets (absolute, so the binary can run from any directory).
+# Not $(abspath ...): with mingw32-make 4.4.1 that build crashes when reading the data.
+DATA_DIR ?= $(CURDIR)/../data
 
 #variable can be overridden: wisdm or papmap2
 SCENARIO ?= wisdm
@@ -124,10 +125,16 @@ OBJS = $(patsubst $(SRC_DIR)$(PATH_SEP)%.c, $(OBJ_DIR)$(PATH_SEP)%.o, $(SRCS))
 
 all: $(TARGET)
 
-$(TARGET): $(OBJS)
+# bin/, build/ and run/ are not in git: create them when missing
+# ("| dir" = only needs the folder to exist, its timestamp is ignored).
+# run/ is created in runprofiling instead, because "run" is also a target name.
+$(BIN_DIR) $(OBJ_DIR):
+	mkdir $@
+
+$(TARGET): $(OBJS) | $(BIN_DIR)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
-$(OBJ_DIR)$(PATH_SEP)%.o: $(SRC_DIR)$(PATH_SEP)%.c
+$(OBJ_DIR)$(PATH_SEP)%.o: $(SRC_DIR)$(PATH_SEP)%.c | $(OBJ_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 clean:
@@ -136,16 +143,17 @@ clean:
 cleanall: clean
 	$(RM) $(RMFLAG) $(TARGET) $(BIN_DIR)$(PATH_SEP)gmon.out
 
-comp: 
+comp: | $(BIN_DIR)
 	$(CC) $(CFLAGS) $(SRCS) -o $(TARGET) $(LDFLAGS)
 
 run: $(TARGET)
 	$(CURRENT_DIR)$(TARGET)
 	
-comprofiling: 
+comprofiling: | $(BIN_DIR)
 	$(CC) $(CFLAGS) $(SRCS) -o $(TARGET) $(LDFLAGS) $(PROFILING_FLAGS)
 
 runprofiling: comprofiling
+	$(if $(wildcard $(RUN_DIR)),,mkdir $(RUN_DIR))
 	cd $(RUN_DIR) && \
-	..$(PATH_SEP)$(BIN_DIR)$(PATH_SEP)$(PROGNAME) && \
-	$(PROFILING) ..$(PATH_SEP)$(BIN_DIR)$(PATH_SEP)$(PROGNAME)
+	"..$(PATH_SEP)$(BIN_DIR)$(PATH_SEP)$(PROGNAME)" && \
+	$(PROFILING) "..$(PATH_SEP)$(BIN_DIR)$(PATH_SEP)$(PROGNAME)"
