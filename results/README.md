@@ -264,59 +264,133 @@ Start-Process $edge -ArgumentList (Resolve-Path "results\figures\task_graph_knn.
 
 ## Code variants × GCC options (checkpoint 1.2)
 
-The aim is to measure execution time, accuracy, energy, power, clock frequency and the top-5 hotspots of every code variant compiled with every GCC option set.
-Everything is automated by [`scripts/experiments.py`](../scripts/experiments.py) (make calls, runs, measurements, profiling) and [`scripts/analyze.py`](../scripts/analyze.py) (tables and charts).
+Every code variant of the original program is compiled with every GCC flag set, and each build is measured for time, energy, power and clock frequency in the same runs.
+The gains of each version are computed against the original build.
+
+Scripts:
+
+| Script | What it does |
+|---|---|
+| [`scripts/run_experiments.py`](../scripts/run_experiments.py) | The whole sweep: build, profile, measure, then tables and charts |
+| [`scripts/experiment.py`](../scripts/experiment.py) | One configuration: `make` call, measurement, gprof, CSV row, setup record |
+| [`scripts/measure.ps1`](../scripts/measure.ps1) | Runs one binary 1 + N times, pinned to a P-core, and reads time, RAPL energy and frequency |
+| [`scripts/charts.py`](../scripts/charts.py) | Gains over the original, Markdown tables and charts |
+| [`scripts/run_config.py`](../scripts/run_config.py) | Builds and measures a single configuration (for quick checks) |
+
+### Experimental setup
+
+| | |
+|---|---|
+| Machine | Lenovo laptop, model 21QWS35G00 |
+| CPU | Intel Core Ultra 7 265H: 6 P-cores (logical CPUs 0, 1, 10–13), 8 E-cores and 2 low-power E-cores, 16 threads (no Hyper-Threading) |
+| RAM | 64 GB |
+| OS | Windows 11 Business, build 26300 |
+| Power | On AC power; power plan *Balanced* with power mode *Best performance* |
+| Compiler | `gcc (MinGW-W64 x86_64-ucrt-posix-seh, built by Brecht Sanders, r8) 13.2.0` (Strawberry Perl), `mingw32-make` |
+| Energy | Intel RAPL, read through the Windows *Energy Meter* performance counters |
+| Idle package power | ≈ 7 W with nothing running (measured before the sweep, 10 s) |
+
+Every run of `run_experiments.py` writes these facts as it found them to `results/experiments_setup.txt`: date, CPU, RAM, OS build, power plan and mode, AC or battery, gcc version, pinned CPU, number of runs and the idle power just before measuring.
+The table above was taken from that file; check it against the file of the final run.
 
 ### Experiment matrix
 
 | | Values |
 |---|---|
-| k | 3, 5, 20 |
+| Scenario | WISDM, PAMAP2 |
+| K | 3, 5, 20 |
 | Data type | double (`DT=1`), float (`DT=2`) |
-| Specialization | not specialized, specialized (`SPECIALIZED=1`, only k = 3) |
-| Square root | `sqrt` (`USE_SQRT=1 MATH_TYPE=0`), `sqrtf` (`MATH_TYPE=1`, float only), none (`USE_SQRT=0`) |
-| Optimisation level | `-Os`, `-O1`, `-O2`, `-O3`, `-Ofast`, `-O3 -fno-tree-vectorize`, `-O3 -fno-inline` |
+| Specialization | generic (`SPECIALIZED=0`), specialised (`SPECIALIZED=1`, only exists for K = 3) |
+| Square root | with (`USE_SQRT=1`, `MATH_TYPE=1`: `sqrt` for double, `sqrtf` for float), without (`USE_SQRT=0`) |
+| Optimisation level | `-Os`, `-O1`, `-O2`, `-O3`, `-Ofast`, `-O3 -fno-tree-vectorize` (*novec* in the charts), `-O3 -fno-inline` (*noinline*) |
 | Extra flags | none, `-march=native`, `-flto`, `-march=native -flto` |
 
-That is 20 code variants × 28 flag sets = 560 binaries per scenario, 1120 in total.
-`sqrtf` is only a separate variant for float: for double the code calls `sqrt` either way.
-The **baseline** is the original code: double, `sqrt`, specialized for k = 3, `-O2`.
+Per scenario there are 16 code variants (8 for K = 3, 4 each for K = 5 and 20) and 28 flag sets: 448 configurations per scenario, **896 in total**.
 
-### Running
+**Baseline** (the original build), one per scenario and K: double, `sqrt`, `-O2`, no extra flags, specialised for K = 3 (generic for K = 5 and 20, where no specialised code exists).
+For each version:
 
-From the repository root, in Git Bash, with the laptop **on AC power** and other programs closed:
+- speedup = baseline time / time (> 1 is faster)
+- energy gain = baseline energy / energy (> 1 uses less energy)
+- power ratio = power / baseline power (> 1 draws more power)
 
-```sh
-pip install matplotlib gprof2dot              # once
-python scripts/experiments.py all             # build + run + profile + analyze (several hours)
-
-# or step by step / on a subset (every option of the script can filter):
-python scripts/experiments.py list  --scenario wisdm --k 3
-python scripts/experiments.py build --scenario wisdm
-python scripts/experiments.py run   --scenario wisdm --opt O2 O3 --extra "" native
-python scripts/experiments.py profile --scenario wisdm --opt O2
-python scripts/analyze.py
-```
-
-Every step skips work that is already done (binaries in `knn/bin/exp/`, CSVs in `results/experiments/raw/`), so an interrupted campaign continues where it stopped; `--force` redoes it.
-
-- **build** calls `make comp` with `K`, `DT`, `SPECIALIZED`, `USE_SQRT`, `MATH_TYPE`, `OPT` and `TARGET` for each variant, in parallel. Build logs sit next to each binary.
-- **run** runs each binary 1 + 10 times (1 warm-up, `--reps 10`) through [`scripts/measure.ps1`](../scripts/measure.ps1), in shuffled order so slow drifts (temperature, background load) spread over all variants.
-- **profile** builds with `make comprofiling` (`-g -pg`, plus `-no-pie` on Windows), runs 3 times and sums the `gmon.out` files (`gprof -s`), keeps the flat profile and call graph (`gprof.txt`), the top-5 functions (`top.csv`) and the call graph as `callgraph.dot` (gprof2dot; rendered to `callgraph.svg` when Graphviz `dot` is installed, otherwise open the `.dot` in <https://dreampuf.github.io/GraphvizOnline>).
-- **analyze** writes `summary.csv` (medians per variant, speedup and energy gain vs baseline), `hotspots.csv`, `summary.md` and the charts in `results/experiments/charts/`.
+All three are for the kNN phase, from the medians of the runs.
 
 ### How time, energy, power and frequency are measured
 
-- **Time**: the program's own timer around the kNN loop (`Total execution time`), and the wall time of the whole process. The median of the 10 runs is reported.
-- **Energy**: the Windows *Energy Meter* performance counters, which expose Intel RAPL (`RAPL_Package0_PKG` = whole CPU package, `RAPL_Package0_PP0` = cores). They need no admin rights or drivers and refresh about every 8 ms.
-  `measure.ps1` polls them every ~3 ms during the run. The kNN loop is the last phase of the program, so the kNN energy is taken from the window [end − kNN time, end]. Whole-process energy is also kept (`pkg_J`).
-- **Power** = energy / time (package).
-- **Frequency**: the *Actual Frequency* counter of the logical CPU the program runs on, averaged over the kNN window.
-- The program is pinned to one P-core (logical CPU 12 by default, `--cpu`; P-cores of the Core Ultra 7 265H are 0, 1, 10–13) and runs at high priority. The measuring script pins itself to an E-core, so polling does not compete with the program.
+`run_experiments.py` works in three phases, so that compiling never runs at the same time as a measurement:
+
+1. **Build** every configuration into its own binary (`knn/bin/exp/<configuration>.exe`), 8 builds in parallel.
+2. **Profile** every configuration once with gprof (`make comprofiling`): the top-5 functions go into the CSV and the flat profile into `results/profiles/<configuration>.txt`.
+3. **Measure.** First the script waits 60 s (`--settle`) so the CPU cools down and background work started by the builds finishes (for example the antivirus scanning the new binaries), and records the idle power.
+   Then it runs every binary through `measure.ps1`, in shuffled order (fixed seed), so slow drifts such as temperature are spread over all versions instead of hitting one group of flags.
+
+`measure.ps1` runs each binary 1 time as warm-up and then 10 times:
+
+- **Pinning.** The program runs on logical CPU 12, a P-core, at high priority. The measuring script pins itself to an E-core (CPU 2), so polling the counters does not take time from the program.
+- **Time** is the program's own timer around the kNN loop (`Total execution time`). The wall time of the whole process is also kept.
+- **Energy.** The *Energy Meter* counters `RAPL_Package0_PKG` (whole CPU package) and `RAPL_Package0_PP0` (cores) are polled about every 2 ms during the run; they refresh about every 8 ms.
+  The kNN loop is the last phase of the program, so the kNN energy is the energy in the window [end − kNN time, end]. Package energy is the one reported; core energy is kept in the CSV.
+- **Power** = kNN package energy / kNN time, per run.
+- **Frequency** is the *Actual Frequency* counter of CPU 12, averaged over the kNN window.
+- **Exactness.** The number of wrong classifications must be the same in every run of a configuration, or the row is marked `fail`. Versions whose count differs from the baseline are listed in the gains tables.
+
+The CSV keeps the median of each metric over the 10 runs, and the per-run times, energies and frequencies. A run whose frequency is well below the others had something else running on the package at the time.
+
+### Running
+
+From the repository root, with the laptop **on AC power**, other programs closed and the machine left alone:
+
+```sh
+pip install matplotlib                                    # once
+
+# a short trial first (192 configurations, about 1.5 hours): -O2, -O3, -Ofast, each with and without -march=native
+python scripts/run_experiments.py --opt O2 O3 Ofast --lto 0 --out results/trial.csv
+
+# the full sweep (896 configurations, about 7-8 hours: run it overnight)
+python scripts/run_experiments.py
+
+# other uses
+python scripts/run_experiments.py --list --scenario wisdm --k 3        # what would run
+python scripts/run_experiments.py --charts-only                         # tables and charts again from the CSV
+python scripts/run_config.py --scenario wisdm --k 3 --dtype double --specialized 1 --sqrt sqrt --opt=-O2 --repeats 10
+```
+
+Configurations already in the CSV are skipped, so an interrupted sweep continues where it stopped when you run the same command again.
+Filters: `--scenario`, `--k`, `--dtype`, `--opt` (`Os O1 O2 O3 Ofast O3-novec O3-noinline`), `--march 0 1`, `--lto 0 1`.
+Other options: `--repeats`, `--warmup`, `--cpu`, `--settle`, `--no-profile`, `--no-shuffle`, `--out`.
+
+### Output
+
+| File | Content |
+|---|---|
+| `results/experiments.csv` | One row per configuration: classifications, kNN time, energy (package and cores), power and frequency (medians); process wall time and energy; per-run times, energies and frequencies; top-5 gprof functions |
+| `results/experiments_setup.txt` | Machine, toolchain, power settings and idle power of the run |
+| `results/experiments_gains.csv` | Every configuration with speedup, energy gain and power ratio over its baseline |
+| `results/experiments_gains.md` | Baseline, fastest and least-energy version per scenario and K; every code variant at `-O2`; median gains per flag set; versions that are not exact; failures |
+| `results/charts/<scenario>_speedup_heatmap.png`, `_energy_gain_heatmap.png` | Gain of each code variant (rows) with each flag set (columns) |
+| `results/charts/<scenario>_opt_levels.png` | Time, energy, power and frequency of the original code at each optimisation level |
+| `results/charts/<scenario>_march_lto.png` | Same for `-march=native` and `-flto` added to `-O3` |
+| `results/charts/<scenario>_time_vs_energy.png` | Energy against time for every version |
+| `results/profiles/<configuration>.txt` | gprof flat profile of each configuration |
+
+A run with `--out results/<name>.csv` writes `results/<name>_setup.txt`, `results/<name>_gains.*` and `results/charts_<name>/` instead.
+
+### Results
+
+*To be written after the full sweep.* The analysis should cover:
+
+- which optimisation levels and extra flags help, and which do not (for example, flags that make the program slower or use more energy);
+- the effect of each code variant: float against double, without the square root, specialised against generic;
+- whether time and energy gains agree, and how power and frequency change;
+- which versions are not exact (classifications differ from the original), if any.
 
 ### Caveats
 
-- RAPL measures the whole package, so background activity is included. Keep the machine idle and compare medians.
+- RAPL measures the whole package, so background activity is included. Keep the machine idle; the per-run frequencies show which runs were disturbed, and the median of 10 runs absorbs a few of them.
+- The counters refresh about every 8 ms, and the fastest kNN loops take about 0.1 s, so the energy window can be off by a few percent for those versions.
+- The whole-process columns (`wall_median_s`, `process_energy_median_J`) include process start-up and reading the `.dat` files, which vary a lot from run to run. The gains use the kNN phase only.
+- `-Ofast` enables `-ffast-math`, which may change which neighbours are found; the gains tables list every version whose classifications differ from the baseline.
 - With `-flto` most functions are inlined into `main`, so gprof shows `main` as the only hotspot. The `-O3 -fno-inline` builds show the real split.
-- `-Ofast` enables `-ffast-math`, which may change the accuracy; `summary.md` lists variants whose accuracy differs from the baseline.
-- `-march=native` on MinGW-w64 may produce AVX code that crashes (GCC cannot align the stack to 32 bytes on Windows x64). Crashes are recorded as `crashed` and shown as `×` in the heatmaps.
+- `-march=native` with MinGW-w64 can produce AVX code that crashes, because GCC cannot align the stack to 32 bytes on Windows x64. A crashed build is recorded as `fail` and shown as `×` in the heatmaps.
+- An earlier time-only sweep (committed on 23 Oct, not pinned to a core, no machine or power settings recorded) is in the git history as the previous `results/experiments.csv`. It is not comparable with these measurements and is not used.

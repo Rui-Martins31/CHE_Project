@@ -1,285 +1,353 @@
-"""Charts from results/experiments.csv."""
+"""Gains over the original code, tables and charts from results/experiments.csv.
 
-from experiment import DTYPES, K_VALUES, OPT_LEVELS, RESULTS_DIR, load_rows
+Baseline (the original build), one per scenario and K: double, sqrt, -O2, no
+-march/-flto, SPECIALIZED=1 for K=3 (SPECIALIZED=0 for K=5 and 20, where the
+specialised code does not exist).
 
-CHART_DIR = RESULTS_DIR / "charts"
+  speedup      = baseline time   / time          (> 1 is faster)
+  energy gain  = baseline energy / energy        (> 1 uses less energy)
+  power ratio  = power / baseline power          (> 1 draws more power)
+
+All are for the kNN phase (the timed loop in main.c), from the medians of the runs.
+
+Writes, for <name>.csv:
+  results/<name>_gains.csv   every configuration with its gains
+  results/<name>_gains.md    baseline, best versions, per-flag and per-variant tables
+  results/charts/            (results/charts_<name>/ for any other CSV than experiments.csv)
+"""
+
+import csv
+import math
+import statistics
+from pathlib import Path
+
+from experiment import K_VALUES, OPT_LEVELS, SCENARIOS, csv_path, load_rows, row_key
+
+# Reference palette (light mode): categorical slots 1-3, which validate against each
+# other in every pairing; blue <-> gray <-> red diverging; chart inks.
+SERIES = ["#257de0", "#f47230", "#00b894"]
+TEXT, TEXT2, GRID, AXIS, SURFACE = "#191919", "#666666", "#e7e7e7", "#c2c2c2", "#ffffff"
+DIVERGING = ["#b8322f", "#ec8a8a", "#efefef", "#84b9f3", "#1757ac"]
+
+EXTRAS = ((0, 0, ""), (1, 0, "native"), (0, 1, "lto"), (1, 1, "native+lto"))
+NUMERIC = ("time_median_s", "energy_median_J", "cores_energy_median_J", "power_median_W",
+           "freq_median_MHz", "wall_median_s", "process_energy_median_J", "accuracy_pct", "wrong")
 
 
-def _number(row, key):
-    value = row.get(key, "")
-    if value in ("", None):
-        return None
-    return float(value)
+# ---------------------------------------------------------------- data
+def _float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return math.nan
 
 
-def _flag(row, key):
-    return row.get(key, "0") in ("1", "True", "true")
+def load(path):
+    """Rows of the CSV (the last row wins when a configuration was measured twice)."""
+    rows = {}
+    for row in load_rows(path):
+        for field in NUMERIC:
+            row[field] = _float(row.get(field))
+        rows[row_key(row)] = row
+    return list(rows.values())
 
 
-def _reference_sqrt(dtype):
-    return "sqrtf" if dtype == "float" else "sqrt"
-
-
-def _specialized_for(k):
+def default_spec(k):
     return "1" if int(k) == 3 else "0"
 
 
-def _matching(rows, **expected):
-    found = []
+def baseline_key(scenario, k):
+    return (scenario, str(k), "double", default_spec(k), "sqrt", "-O2", "0", "0")
+
+
+def ok(row):
+    return row is not None and row["status"] in ("ok", "profile_fail") and not math.isnan(row["time_median_s"])
+
+
+def add_gains(rows):
+    by_key = {row_key(row): row for row in rows}
     for row in rows:
-        if row.get("status") == "fail":
-            continue
-        if all(str(row.get(key)) == str(value) for key, value in expected.items()):
-            found.append(row)
-    return found
+        base = by_key.get(baseline_key(row["scenario"], row["k"]))
+        usable = ok(row) and ok(base)
+        row["baseline"] = base if usable else None
+        row["speedup"] = base["time_median_s"] / row["time_median_s"] if usable else math.nan
+        row["energy_gain"] = base["energy_median_J"] / row["energy_median_J"] if usable else math.nan
+        row["power_ratio"] = row["power_median_W"] / base["power_median_W"] if usable else math.nan
+        row["wrong_delta"] = row["wrong"] - base["wrong"] if usable else math.nan
+    return by_key
 
 
-def _lookup(rows, opt_level, k, dtype):
-    matches = [
-        row
-        for row in rows
-        if row["opt_level"] == opt_level and row["k"] == str(k) and row["dtype"] == dtype
+def code_label(row):
+    spec = "spec" if row["specialized"] == "1" else "generic"
+    sqrt = "no sqrt" if row["sqrt_mode"] == "none" else row["sqrt_mode"]
+    return f"k={row['k']} {row['dtype']} {spec} {sqrt}"
+
+
+def code_order(row):
+    return (int(row["k"]), -int(row["specialized"]), row["dtype"] != "double", row["sqrt_mode"] == "none")
+
+
+def flag_label(opt_level, march, lto):
+    extra = [label for m, l, label in EXTRAS if (m, l) == (int(march), int(lto))][0]
+    opt = opt_level.lstrip("-").replace("-fno-tree-vectorize", "novec").replace("-fno-inline", "noinline")
+    return opt + (f" +{extra}" if extra else "")
+
+
+def flag_columns():
+    return [(opt, m, l) for m, l, _ in EXTRAS for opt in OPT_LEVELS]
+
+
+def _fmt(value, digits=3):
+    if isinstance(value, float):
+        return "" if math.isnan(value) else f"{value:.{digits}f}"
+    return "" if value is None else str(value)
+
+
+# ---------------------------------------------------------------- tables
+GAIN_FIELDS = ("scenario", "k", "dtype", "specialized", "sqrt_mode", "opt_flags", "status",
+               "wrong", "wrong_delta", "accuracy_pct", "time_median_s", "speedup",
+               "energy_median_J", "energy_gain", "power_median_W", "power_ratio",
+               "freq_median_MHz", "cores_energy_median_J", "wall_median_s", "process_energy_median_J")
+
+
+def write_gains_csv(rows, path):
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(GAIN_FIELDS)
+        for row in sorted(rows, key=lambda r: (r["scenario"], code_order(r), r["opt_flags"])):
+            writer.writerow([_fmt(row.get(field), 6) if isinstance(row.get(field), float) else row.get(field, "")
+                             for field in GAIN_FIELDS])
+
+
+def write_gains_md(rows, by_key, path, source):
+    lines = [
+        "# Checkpoint 1.2: gains over the original code",
+        "",
+        f"Generated by `scripts/charts.py` from `{source.name}`. kNN phase only, medians of the runs.",
+        "Baseline per scenario and K: double, `sqrt`, `-O2`, specialised for K = 3.",
+        "Speedup = baseline time / time; energy gain = baseline energy / energy; "
+        "power ratio = power / baseline power.",
+        "",
     ]
-    if not matches:
-        return None
-    return _number(matches[0], "time_median_s")
+    for scenario in SCENARIOS:
+        rs = [row for row in rows if row["scenario"] == scenario and ok(row) and row["baseline"]]
+        if not rs:
+            continue
+        lines += [f"## {scenario.upper()}", "", "### Baseline and best versions per K", "",
+                  "| K | version | flags | time (s) | speedup | energy (J) | energy gain | power (W) | power ratio "
+                  "| freq (MHz) | wrong |",
+                  "|---|---|---|---|---|---|---|---|---|---|---|"]
+        for k in K_VALUES:
+            rk = [row for row in rs if row["k"] == str(k)]
+            if not rk:
+                continue
+            exact = [row for row in rk if row["wrong_delta"] == 0]
+            picks = [("baseline", by_key[baseline_key(scenario, k)]),
+                     ("fastest", min(rk, key=lambda r: r["time_median_s"])),
+                     ("least energy", min(rk, key=lambda r: r["energy_median_J"]))]
+            if exact:
+                picks.append(("fastest exact", min(exact, key=lambda r: r["time_median_s"])))
+            for name, row in picks:
+                lines.append(
+                    f"| {k} | {name}: {code_label(row)} | `{row['opt_flags']}` | {_fmt(row['time_median_s'], 4)} "
+                    f"| {_fmt(row['speedup'], 2)} | {_fmt(row['energy_median_J'], 3)} | {_fmt(row['energy_gain'], 2)} "
+                    f"| {_fmt(row['power_median_W'], 2)} | {_fmt(row['power_ratio'], 2)} "
+                    f"| {_fmt(row['freq_median_MHz'], 0)} | {int(row['wrong'])} |")
+
+        lines += ["", "### Code variants at `-O2` (no `-march`, no `-flto`)", "",
+                  "| variant | speedup | energy gain | power ratio | wrong (baseline) |", "|---|---|---|---|---|"]
+        for row in sorted((r for r in rs if r["opt_flags"] == "-O2"), key=code_order):
+            lines.append(f"| {code_label(row)} | {_fmt(row['speedup'], 2)} | {_fmt(row['energy_gain'], 2)} "
+                         f"| {_fmt(row['power_ratio'], 2)} | {int(row['wrong'])} ({int(row['baseline']['wrong'])}) |")
+
+        lines += ["", "### Flag sets, median over the code variants", "",
+                  "| flags | " + " | ".join(f"speedup K={k}" for k in K_VALUES) + " | "
+                  + " | ".join(f"energy gain K={k}" for k in K_VALUES) + " |",
+                  "|---|" + "---|" * (2 * len(K_VALUES))]
+        for opt, march, lto in flag_columns():
+            cells = []
+            for metric in ("speedup", "energy_gain"):
+                for k in K_VALUES:
+                    values = [r[metric] for r in rs if r["k"] == str(k) and r["opt_level"] == opt
+                              and r["march"] == str(march) and r["lto"] == str(lto)]
+                    cells.append(_fmt(statistics.median(values), 2) if values else "")
+            lines.append(f"| `{flag_label(opt, march, lto)}` | " + " | ".join(cells) + " |")
+
+        changed = [r for r in rs if r["wrong_delta"] != 0]
+        lines += ["", "### Not exact: classifications differ from the baseline", ""]
+        if changed:
+            for row in sorted(changed, key=lambda r: (code_order(r), r["opt_flags"])):
+                lines.append(f"- {code_label(row)}, `{row['opt_flags']}`: {int(row['wrong'])} wrong "
+                             f"(baseline {int(row['baseline']['wrong'])})")
+        else:
+            lines.append("None: every version classifies like the baseline.")
+        lines.append("")
+
+    failed = [row for row in rows if not ok(row)]
+    if failed:
+        lines += ["## Failed or crashed", ""]
+        lines += [f"- {row['scenario']} {code_label(row)}, `{row['opt_flags']}`: {row['error'][:200]}"
+                  for row in failed]
+        lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _write_grouped(path, title, xlabel, ylabel, group_labels, series):
+# ---------------------------------------------------------------- charts
+def _pyplot():
+    import matplotlib
+
+    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    count = len(series)
-    width = 0.8 / count
-    figure, axis = plt.subplots(figsize=(12, 5))
-    positions = list(range(len(group_labels)))
-    for index, (name, values) in enumerate(series):
-        offset = (index - (count - 1) / 2) * width
-        heights = [float("nan") if value is None else value for value in values]
-        axis.bar([position + offset for position in positions], heights, width, label=name)
-    axis.set_title(title)
-    axis.set_xlabel(xlabel)
-    axis.set_ylabel(ylabel)
-    axis.set_xticks(positions, group_labels, rotation=25, ha="right")
-    axis.legend()
+    plt.rcParams.update({
+        "figure.facecolor": SURFACE, "axes.facecolor": SURFACE, "savefig.facecolor": SURFACE,
+        "axes.edgecolor": AXIS, "axes.labelcolor": TEXT2, "xtick.color": TEXT2, "ytick.color": TEXT2,
+        "text.color": TEXT, "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.8,
+        "axes.axisbelow": True, "axes.spines.top": False, "axes.spines.right": False,
+        "font.size": 9, "axes.titlesize": 10, "axes.titleweight": "bold", "legend.frameon": False,
+    })
+    return plt
+
+
+def heatmap(plt, rows, scenario, metric, title, path):
+    from matplotlib.colors import LinearSegmentedColormap, LogNorm
+
+    rs = [row for row in rows if row["scenario"] == scenario]
+    codes = sorted({code_label(r): code_order(r) for r in rs}.items(), key=lambda item: item[1])
+    codes = [label for label, _ in codes]
+    columns = flag_columns()
+    grid = [[math.nan] * len(columns) for _ in codes]
+    for row in rs:
+        column = (row["opt_level"], int(row["march"]), int(row["lto"]))
+        grid[codes.index(code_label(row))][columns.index(column)] = row[metric]
+    values = [x for line in grid for x in line if not math.isnan(x)]
+    if not values:
+        return None
+    span = max(max(values), 1 / min(values), 1.05)
+    figure, axis = plt.subplots(figsize=(14, 0.34 * len(codes) + 2.4))
+    cmap = LinearSegmentedColormap.from_list("gain", DIVERGING)
+    image = axis.imshow(grid, cmap=cmap, norm=LogNorm(1 / span, span), aspect="auto")
+    axis.grid(False)
+    axis.set_xticks(range(len(columns)), [flag_label(*c) for c in columns], rotation=60, ha="right", fontsize=7.5)
+    axis.set_yticks(range(len(codes)), codes, fontsize=7.5)
+    for i, line in enumerate(grid):
+        for j, x in enumerate(line):
+            dark = not math.isnan(x) and abs(math.log(x)) > 0.6 * math.log(span)
+            axis.text(j, i, "×" if math.isnan(x) else f"{x:.2f}", ha="center", va="center", fontsize=5.5,
+                      color=SURFACE if dark else TEXT)
+    for j in range(len(OPT_LEVELS), len(columns), len(OPT_LEVELS)):  # separate the -march/-flto groups
+        axis.axvline(j - 0.5, color=SURFACE, linewidth=3)
+    bar = figure.colorbar(image, ax=axis, fraction=0.025, pad=0.01)
+    ticks = [t for t in (0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3, 4) if 1 / span <= t <= span]
+    bar.set_ticks(ticks, labels=[f"{t:g}" for t in ticks])
+    bar.ax.minorticks_off()
+    bar.outline.set_visible(False)
+    axis.set_title(f"{title} over the original (double, sqrt, -O2), {scenario.upper()}: "
+                   "> 1 is better, × = failed or not measured", loc="left")
     figure.tight_layout()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    figure.savefig(path, dpi=140)
+    figure.savefig(path, dpi=160)
     plt.close(figure)
+    return path
 
 
-def _base_rows(rows, scenario, dtype):
-    return _matching(
-        rows,
-        scenario=scenario,
-        dtype=dtype,
-        sqrt_mode=_reference_sqrt(dtype),
-        march="0",
-        lto="0",
-    )
+def by_option(plt, by_key, scenario, columns, labels, title, path):
+    """Time, energy, power and frequency of the original code against a set of GCC options, one line per K."""
+    panels = [("time_median_s", "kNN time (s)"), ("energy_median_J", "kNN energy, package (J)"),
+              ("power_median_W", "Average power, package (W)"), ("freq_median_MHz", "Average frequency (MHz)")]
+    figure, axes = plt.subplots(1, 4, figsize=(15, 3.8))
+    plotted = False
+    for axis, (metric, name) in zip(axes, panels):
+        for color, k in zip(SERIES, K_VALUES):
+            ys = []
+            for opt, march, lto in columns:
+                row = by_key.get((scenario, str(k), "double", default_spec(k), "sqrt", opt, str(march), str(lto)))
+                ys.append(row[metric] if ok(row) else math.nan)
+            plotted |= any(not math.isnan(y) for y in ys)
+            axis.plot(range(len(columns)), ys, color=color, linewidth=2, marker="o", markersize=6,
+                      markeredgecolor=SURFACE, markeredgewidth=1.5, label=f"K = {k}")
+        axis.set_xticks(range(len(columns)), labels, rotation=40, ha="right")
+        axis.set_title(name, loc="left")
+        axis.set_ylim(bottom=0)
+    if not plotted:
+        plt.close(figure)
+        return None
+    axes[0].legend(loc="lower left")
+    figure.suptitle(f"{title}, {scenario.upper()}", x=0.01, ha="left", fontweight="bold")
+    figure.tight_layout()
+    figure.savefig(path, dpi=160)
+    plt.close(figure)
+    return path
 
 
-def _with_default_spec(rows):
-    return [row for row in rows if row["specialized"] == _specialized_for(row["k"])]
+def scatter(plt, rows, by_key, scenario, path):
+    figure, axis = plt.subplots(figsize=(7, 5))
+    plotted = False
+    for color, dtype in zip(SERIES, ("double", "float")):
+        points = [(r["time_median_s"], r["energy_median_J"]) for r in rows
+                  if r["scenario"] == scenario and r["dtype"] == dtype and ok(r)]
+        if points:
+            plotted = True
+            axis.scatter(*zip(*points), s=24, color=color, edgecolor=SURFACE, linewidth=0.8, label=dtype)
+    if not plotted:
+        plt.close(figure)
+        return None
+    for k in K_VALUES:
+        base = by_key.get(baseline_key(scenario, k))
+        if ok(base):
+            axis.scatter([base["time_median_s"]], [base["energy_median_J"]], s=110, facecolor="none",
+                         edgecolor=TEXT, linewidth=1.5)
+            axis.annotate(f"original, K={k}", (base["time_median_s"], base["energy_median_J"]), xytext=(7, 4),
+                          textcoords="offset points", fontsize=8, color=TEXT2)
+    axis.set_xlabel("kNN time (s)")
+    axis.set_ylabel("kNN energy, package (J)")
+    axis.set_xlim(left=0)
+    axis.set_ylim(bottom=0)
+    axis.legend(title="data type", loc="upper left")
+    axis.set_title(f"Energy against time, every version, {scenario.upper()}", loc="left")
+    figure.tight_layout()
+    figure.savefig(path, dpi=160)
+    plt.close(figure)
+    return path
 
 
-def write_charts(rows=None):
+def write_charts(rows, by_key, chart_dir):
     try:
-        import matplotlib
-
-        matplotlib.use("Agg")
+        plt = _pyplot()
     except ImportError:
-        print("matplotlib is not installed; CSV is written, charts were skipped")
+        print("matplotlib is not installed; tables are written, charts were skipped")
         return []
-
-    if rows is None:
-        rows = load_rows()
+    chart_dir.mkdir(parents=True, exist_ok=True)
     written = []
-    written.extend(_time_by_opt(rows))
-    written.extend(_accuracy_by_opt(rows))
-    written.extend(_sqrt_chart(rows))
-    written.extend(_specialized_chart(rows))
-    written.extend(_march_lto_chart(rows))
-    return written
+    for scenario in SCENARIOS:
+        if not any(row["scenario"] == scenario for row in rows):
+            continue
+        written.append(heatmap(plt, rows, scenario, "speedup", "kNN speedup",
+                               chart_dir / f"{scenario}_speedup_heatmap.png"))
+        written.append(heatmap(plt, rows, scenario, "energy_gain", "kNN energy gain",
+                               chart_dir / f"{scenario}_energy_gain_heatmap.png"))
+        written.append(by_option(plt, by_key, scenario, [(opt, 0, 0) for opt in OPT_LEVELS],
+                                 [opt.replace("-fno-tree-vectorize", "novec").replace("-fno-inline", "noinline")
+                                  for opt in OPT_LEVELS],
+                                 "Optimisation level, original code", chart_dir / f"{scenario}_opt_levels.png"))
+        written.append(by_option(plt, by_key, scenario, [("-O3", m, l) for m, l, _ in EXTRAS],
+                                 ["-O3", "+native", "+lto", "+native+lto"],
+                                 "-march=native and -flto at -O3, original code",
+                                 chart_dir / f"{scenario}_march_lto.png"))
+        written.append(scatter(plt, rows, by_key, scenario, chart_dir / f"{scenario}_time_vs_energy.png"))
+    return [path for path in written if path]
 
 
-def _time_by_opt(rows):
-    paths = []
-    for scenario in sorted({row["scenario"] for row in rows}):
-        for dtype, _code, _dt in DTYPES:
-            selected = _with_default_spec(_base_rows(rows, scenario, dtype))
-            if not selected:
-                continue
-            series = []
-            for k in K_VALUES:
-                series.append(
-                    (
-                        f"K={k}",
-                        [_lookup(selected, opt, k, dtype) for opt in OPT_LEVELS],
-                    )
-                )
-            if not any(value is not None for _name, values in series for value in values):
-                continue
-            path = CHART_DIR / f"time_{scenario}_{dtype}.png"
-            _write_grouped(
-                path,
-                f"{scenario}, {dtype}: median execution time",
-                "GCC optimization",
-                "seconds",
-                OPT_LEVELS,
-                series,
-            )
-            paths.append(path)
-    return paths
-
-
-def _accuracy_by_opt(rows):
-    paths = []
-    for scenario in sorted({row["scenario"] for row in rows}):
-        for dtype, _code, _dt in DTYPES:
-            selected = _with_default_spec(_base_rows(rows, scenario, dtype))
-            if not selected:
-                continue
-            series = []
-            for k in K_VALUES:
-                values = []
-                for opt in OPT_LEVELS:
-                    matches = [
-                        row
-                        for row in selected
-                        if row["opt_level"] == opt and row["k"] == str(k)
-                    ]
-                    values.append(_number(matches[0], "accuracy_pct") if matches else None)
-                series.append((f"K={k}", values))
-            if not any(value is not None for _name, values in series for value in values):
-                continue
-            path = CHART_DIR / f"accuracy_{scenario}_{dtype}.png"
-            _write_grouped(
-                path,
-                f"{scenario}, {dtype}: accuracy",
-                "GCC optimization",
-                "accuracy (%)",
-                OPT_LEVELS,
-                series,
-            )
-            paths.append(path)
-    return paths
-
-
-def _sqrt_chart(rows):
-    paths = []
-    for scenario in sorted({row["scenario"] for row in rows}):
-        for dtype, _code, _dt in DTYPES:
-            modes = ["sqrt", "none"] if dtype == "double" else ["sqrtf", "none"]
-            selected = _with_default_spec(
-                _matching(
-                    rows,
-                    scenario=scenario,
-                    dtype=dtype,
-                    opt_level="-O2",
-                    march="0",
-                    lto="0",
-                )
-            )
-            series = []
-            for k in K_VALUES:
-                values = []
-                for mode in modes:
-                    matches = [
-                        row
-                        for row in selected
-                        if row["k"] == str(k) and row["sqrt_mode"] == mode
-                    ]
-                    values.append(_number(matches[0], "time_median_s") if matches else None)
-                series.append((f"K={k}", values))
-            if not any(value is not None for _name, values in series for value in values):
-                continue
-            path = CHART_DIR / f"sqrt_{scenario}_{dtype}.png"
-            _write_grouped(
-                path,
-                f"{scenario}, {dtype}, -O2: sqrt mode",
-                "Euclidean distance",
-                "seconds",
-                modes,
-                series,
-            )
-            paths.append(path)
-    return paths
-
-
-def _specialized_chart(rows):
-    selected = _matching(rows, k="3", opt_level="-O2", march="0", lto="0")
-    if not selected:
+def write_all(path=None):
+    """Gains tables and charts for the CSV at `path` (default results/experiments.csv)."""
+    path = Path(path) if path else csv_path()
+    rows = load(path)
+    if not rows:
+        print(f"no rows in {path}")
         return []
-    scenarios = sorted({row["scenario"] for row in selected})
-    dtypes = [dtype for dtype, _code, _dt in DTYPES]
-    labels = []
-    spec0 = []
-    spec1 = []
-    for scenario in scenarios:
-        for dtype in dtypes:
-            labels.append(f"{scenario}\n{dtype}")
-            for bucket, specialized in ((spec0, "0"), (spec1, "1")):
-                matches = [
-                    row
-                    for row in selected
-                    if row["scenario"] == scenario
-                    and row["dtype"] == dtype
-                    and row["specialized"] == specialized
-                    and row["sqrt_mode"] == _reference_sqrt(dtype)
-                ]
-                bucket.append(_number(matches[0], "time_median_s") if matches else None)
-    if not any(value is not None for value in spec0 + spec1):
-        return []
-    path = CHART_DIR / "specialized_k3.png"
-    _write_grouped(
-        path,
-        "K=3, -O2: specialized vs generic classify",
-        "Scenario and data type",
-        "seconds",
-        labels,
-        [("specialized=0", spec0), ("specialized=1", spec1)],
-    )
-    return [path]
-
-
-def _march_lto_chart(rows):
-    paths = []
-    labels = ["-O3", "-O3 native", "-O3 lto", "-O3 native lto"]
-    flag_sets = ((False, False), (True, False), (False, True), (True, True))
-    for scenario in sorted({row["scenario"] for row in rows}):
-        for dtype, _code, _dt in DTYPES:
-            selected = _with_default_spec(
-                _matching(rows, scenario=scenario, dtype=dtype, opt_level="-O3")
-            )
-            selected = [
-                row
-                for row in selected
-                if row["sqrt_mode"] == _reference_sqrt(dtype)
-            ]
-            series = []
-            for k in K_VALUES:
-                values = []
-                for march, lto in flag_sets:
-                    matches = [
-                        row
-                        for row in selected
-                        if row["k"] == str(k)
-                        and _flag(row, "march") == march
-                        and _flag(row, "lto") == lto
-                    ]
-                    values.append(_number(matches[0], "time_median_s") if matches else None)
-                series.append((f"K={k}", values))
-            if not any(value is not None for _name, values in series for value in values):
-                continue
-            path = CHART_DIR / f"march_lto_{scenario}_{dtype}.png"
-            _write_grouped(
-                path,
-                f"{scenario}, {dtype}: -march=native and -flto at -O3",
-                "GCC flags",
-                "seconds",
-                labels,
-                series,
-            )
-            paths.append(path)
-    return paths
-
+    by_key = add_gains(rows)
+    gains_csv = path.with_name(path.stem + "_gains.csv")
+    gains_md = path.with_name(path.stem + "_gains.md")
+    write_gains_csv(rows, gains_csv)
+    write_gains_md(rows, by_key, gains_md, path)
+    chart_dir = path.parent / ("charts" if path.stem == "experiments" else f"charts_{path.stem}")
+    return [gains_csv, gains_md] + write_charts(rows, by_key, chart_dir)
