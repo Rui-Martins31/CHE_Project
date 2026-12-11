@@ -8,7 +8,6 @@ data/**/*.dat
 knn/bin/*
 knn/build/*
 knn/run/*
-!.gitkeep
 gmon.out
 
 # macOS

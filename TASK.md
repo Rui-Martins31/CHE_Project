@@ -81,4 +81,6 @@ Scenario: WISDM, K = 3, float.
   - [ ] Experimental setup described in detail
   - [ ] Results and their analysis
   - [ ] Optimizations not evaluated but expected to have significant impact
+  - [ ] Report the OpenMP attempts (the guide asks for experiments that did not help, too). The OpenMP and batch code was removed from `knn/` because it needs 256 instances at once, which breaks the streaming assumption; the attempts are recorded in [results/optimizations.csv](results/optimizations.csv) (written by [scripts/tune_batch_threads.py](scripts/tune_batch_threads.py), which no longer runs against the current code). An unpinned run with one instance at a time was slower with more threads (16 threads about 2× slower than 1), so per-instance OpenMP does not pay off either; measure it properly before quoting numbers.
+  - [ ] WISDM size: the statement's table says n = 4336, m = 1082, but the data and all results use n = 7383, m = 3163. Ask the professor.
 - [ ] Presentation and discussion

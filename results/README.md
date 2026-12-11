@@ -160,14 +160,15 @@ Outputs:
 
 Advisor measures the roofs again on every run.
 In ten runs the compute roofs agree within about 15 % (the L3 bandwidth varies more, 42–62 GB/s).
-The two WISDM k = 3 runs (the first ones collected) measured some roofs much lower, mainly the bandwidths (DRAM about 4–5 GB/s instead of 23; the double run also has its compute roofs about 40 % lower), which points to the laptop being in a lower power state at the time.
-This is also why the WISDM k = 3 loops sit lower in the WISDM chart: the PAMAP2 k = 3 loops, measured at normal roofs, reach the same performance as k = 5.
+The two WISDM k = 3 runs were collected again on 2026-12-11 (on AC power), because the first collection had measured much lower roofs (DRAM about 4–5 GB/s instead of 23, and in the double run compute roofs about 40 % lower), pointing to the laptop being in a lower power state.
+In the new runs the L1/L2/L3 bandwidths are within about 10 % of the median, but the single-threaded DRAM roof is still lower (9.9 GB/s for double, 15.6 GB/s for float), and the float run measured its compute roofs at about half the median (scalar add 4.8 GFLOPS).
+The loops themselves now run at the same speed as WISDM k = 5 and k = 20 (feature loop 17–23 GFLOPS instead of 6–8), so the first collection had slowed the program down too.
 
 ### Hot loops
 
 | Loop | Share of time | AI float / double (FLOP/byte) | Performance | Bound |
 |---|---|---|---|---|
-| Distance, feature loop (`get_*_NN`, inner `j` loop) | 24–68 % | 0.375 / 0.19 | 6–18 GFLOPS (about 10 at normal roofs) | **Scalar compute** (on the scalar add roof) |
+| Distance, feature loop (`get_*_NN`, inner `j` loop) | 24–68 % | 0.375 / 0.19 | about 10 GFLOPS for PAMAP2, 14–23 GFLOPS for WISDM | **Scalar compute** (on the scalar add roof) |
 | Distance, training loop (`get_*_NN`, outer `i` loop: `sqrt`, store) | 2–13 % | 0.16 / 0.10 | 0.2–1.6 GFLOPS | Latency (few FLOPs) |
 | k-nearest selection (`select_*_nearest`) | 5–67 % (largest for k = 20) | 0.25 / 0.12 | 0.3–2 GFLOPS | Latency and branches (compares, few FLOPs) |
 
@@ -179,7 +180,7 @@ The AI follows from the code: per feature it loads two values (8 B in float, 16 
 - **No loop is vectorised.** Advisor reports only scalar SSE2 code ("Time in scalar code: 100 %").
   GCC does not vectorise the `distance += diff * diff` reduction at `-O2` because that would change the order of the floating-point additions; it needs `-ffast-math`/`-fassociative-math` (or an explicit OpenMP `simd reduction`), which may change the results in the last bits.
 - **The distance loop is compute-bound on scalar code, not memory-bound.**
-  It sits on the scalar add roof (about 10 GFLOPS), while at AI = 0.375 the L1 and L2 roofs allow 174 and 73 GFLOPS.
+  It sits at or near the scalar compute roofs (about 10 GFLOPS for PAMAP2, 14–23 for WISDM, see Limitations), while at AI = 0.375 the L1 and L2 roofs allow 174 and 73 GFLOPS.
   The training set (1.3–4.5 MB) stays in the cache hierarchy between test instances, so DRAM is not the limit.
 - **Headroom for checkpoint 1.3:** vectorising the feature loop could raise it towards the L2/L3 bandwidth roofs (about 20–70 GFLOPS single-threaded at AI = 0.375), and threads multiply both roofs.
   Single-pass selection removes most of the k = 20 selection cost, which no roofline helps with (it is not FLOP-bound).
@@ -187,7 +188,8 @@ The AI follows from the code: per feature it loads two values (8 B in float, 16 
 
 ### Limitations
 
-- GFLOPS = exact FLOP count / sampled time per loop. With runs of 0.2–0.6 s the time per loop has the same ±10–20 % error as the VTune percentages, so some points appear slightly above the scalar add roof (which also counts only additions, while the loop also multiplies).
+- GFLOPS = exact FLOP count / sampled time per loop. With runs of 0.2–0.6 s the time per loop has the same ±10–20 % error as the VTune percentages.
+  The PAMAP2 feature loops sit on the scalar add roof (about 10 GFLOPS), but the WISDM ones sit 1.4–2.3× above it. The scalar add roof counts only additions, while the loop also subtracts and multiplies, which can run in parallel on other execution ports; why only WISDM exceeds the roof was not investigated (the shorter feature loop, d = 43 instead of 90, may change how Advisor attributes the time).
   The AI (x axis) is exact; the performance (y axis) is approximate.
 - The roofs vary with the laptop's power state (see above); the charts use the median.
 - The earlier note that the Advisor roofline was empty on Windows/MinGW is out of date: since the build adds `-no-pie -Wl,--export-all-symbols` (see [`scripts/common.py`](../scripts/common.py)) the collection works, but the default survey CSV leaves out the FLOP columns, hence `roofline.py` exports it with `--show-all-columns`.
@@ -215,9 +217,10 @@ Justification:
 
 - **It covers almost all the inference time.** In the FPGA scenario distances plus selection are about 100 % of the kNN time measured by VTune, so Amdahl's law does not limit the speedup of the inference loop.
 - **The data movement per instance is small and the training set is reused.**
-  From the [task graph](figures/task_graph_knn.svg): each test instance is d × 4 B = 172 B in and 1 B (class ID) out, while the n distances (17 KB for n = 4336) never leave the accelerator if the selection is fused.
-  The training set (n × d × 4 B = 4336 × 43 × 4 B ≈ 728 KiB in float) is loaded once and read for every instance, so it should stay in on-chip memory.
-  Whether it fits depends on the board (for example a Zynq-7020 has about 630 KB of BRAM, so it would need FP16 or partial streaming from DDR, while UltraScale+ parts with URAM fit it).
+  From the [task graph](figures/task_graph_knn.svg): each test instance is d × 4 B = 172 B in and 1 B (class ID) out, while the n distances (n × 4 B = 7383 × 4 B = 29,532 B ≈ 29 KiB) never leave the accelerator if the selection is fused.
+  The training set (n × d × 4 B = 7383 × 43 × 4 B = 1,269,876 B ≈ 1.21 MiB in float) is loaded once and read for every instance, so it should stay in on-chip memory.
+  Whether it fits depends on the board. For example, a Zynq-7020 has 140 × 36 Kb = 630 KiB of BRAM, about half the training set: even in FP16 (≈ 620 KiB) it would fill almost all the BRAM, so partial streaming from DDR is needed there, while UltraScale+ parts with URAM can hold it.
+  (The statement's table gives WISDM as n = 4336, m = 1082, but the provided data files, the program's output and all measurements here use n = 7383, m = 3163.)
 - **On the CPU this region is limited by scalar compute** (roofline above), the kind of limit that an FPGA removes with many parallel subtract/multiply/add units: for example one unit per feature and an adder tree, pipelined to accept one training point per clock cycle.
 - **The selection is cheap in hardware for k = 3** (3 compare-and-shift stages) but costly as a separate pass on the CPU for larger k.
 

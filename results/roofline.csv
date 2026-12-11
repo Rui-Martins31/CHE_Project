@@ -1,10 +1,9 @@
 scenario,k,type,loop,kind,self_time_s,self_time_pct,gflop,gflops,memory_gb,float_ai
-wisdm,3,double,loop in get_3_NN at knn.c:124,distance: feature loop,0.505,65.9,3.012,5.962,16.066,0.187
-wisdm,3,double,loop in get_3_NN at knn.c:120,distance: training loop,0.062,8.1,0.023,0.377,0.234,0.098
-wisdm,3,double,loop in select_3_nearest at knn.c:49,selection,0.061,7.9,0.023,0.384,0.187,0.123
-wisdm,3,float,loop in get_3_NN at knn.c:124,distance: feature loop,0.398,58.3,3.012,7.562,8.033,0.375
-wisdm,3,float,loop in get_3_NN at knn.c:120,distance: training loop,0.091,13.3,0.023,0.256,0.14,0.164
-wisdm,3,float,loop in select_3_nearest at knn.c:49,selection,0.077,11.3,0.023,0.301,0.093,0.247
+wisdm,3,double,loop in get_3_NN at knn.c:124,distance: feature loop,0.132,27.5,3.012,22.774,16.066,0.187
+wisdm,3,double,loop in select_3_nearest at knn.c:49,selection,0.08,16.8,0.023,0.289,0.187,0.123
+wisdm,3,double,loop in get_3_NN at knn.c:120,distance: training loop,0.026,5.5,0.023,0.89,0.234,0.098
+wisdm,3,float,loop in get_3_NN at knn.c:124,distance: feature loop,0.177,35.8,3.012,17.026,8.033,0.375
+wisdm,3,float,loop in select_3_nearest at knn.c:49,selection,0.041,8.4,0.023,0.564,0.093,0.247
 wisdm,5,double,loop in get_k_NN at knn.c:248,distance: feature loop,0.169,44.0,3.012,17.808,16.066,0.187
 wisdm,5,double,loop in select_k_nearest at knn.c:208,selection,0.124,32.4,0.117,0.938,0.934,0.125
 wisdm,5,double,loop in get_k_NN at knn.c:244,distance: training loop,0.045,11.7,0.023,0.517,0.234,0.098
