@@ -1,0 +1,62 @@
+scenario,k,type,version,opt,loop,kind,self_time_s,self_time_pct,gflop,gflops,memory_gb,float_ai
+wisdm,3,double,original,-O2,loop in get_3_NN at knn.c:124,distance: feature loop,0.132,27.5,3.012,22.774,16.066,0.187
+wisdm,3,double,original,-O2,loop in select_3_nearest at knn.c:49,selection,0.08,16.8,0.023,0.289,0.187,0.123
+wisdm,3,double,original,-O2,loop in get_3_NN at knn.c:120,distance: training loop,0.026,5.5,0.023,0.89,0.234,0.098
+wisdm,3,float,original,-O2,loop in get_3_NN at knn.c:124,distance: feature loop,0.177,35.8,3.012,17.026,8.033,0.375
+wisdm,3,float,original,-O2,loop in select_3_nearest at knn.c:49,selection,0.041,8.4,0.023,0.564,0.093,0.247
+wisdm,3,float,original,-O2 -march=native,loop in get_3_NN at knn.c:124,distance: feature loop,0.491,60.1,3.012,6.136,8.033,0.375
+wisdm,3,float,original,-O2 -march=native,loop in select_3_nearest at knn.c:49,selection,0.028,3.4,0.023,0.826,0.093,0.247
+wisdm,3,float,original,-O2 -march=native,loop in get_3_NN at knn.c:120,distance: training loop,0.028,3.4,0.023,0.836,0.14,0.164
+wisdm,3,float,original,-Ofast -march=native -flto,loop in main at knn.c:120,other,0.044,19.7,3.129,70.574,4.157,0.753
+wisdm,3,float,original,-Ofast -march=native -flto,loop in main at knn.c:49,other,0.011,4.8,0.0,0.0,0.0,
+wisdm,3,float,blocked,-O2,loop in distances_block at knn.c:88,distance: feature loop,0.36,54.5,3.012,8.359,8.033,0.375
+wisdm,3,float,blocked,-Ofast -march=native -flto,loop in main at knn.c:85,other,0.059,34.2,3.129,52.769,4.11,0.761
+wisdm,3,float,simd,-O2,loop in distances_block at knn.c:78,distance: feature loop,0.024,10.0,3.011,123.325,12.045,0.25
+wisdm,3,float,simd,-O2 -march=native,loop in distances_block at knn.c:78,distance: feature loop,0.048,18.3,3.01,63.228,12.038,0.25
+wisdm,3,float,simd,-Ofast -march=native -flto,loop in main at knn.c:78,other,0.043,15.6,2.94,68.971,7.839,0.375
+wisdm,5,double,original,-O2,loop in get_k_NN at knn.c:248,distance: feature loop,0.169,44.0,3.012,17.808,16.066,0.187
+wisdm,5,double,original,-O2,loop in select_k_nearest at knn.c:208,selection,0.124,32.4,0.117,0.938,0.934,0.125
+wisdm,5,double,original,-O2,loop in get_k_NN at knn.c:244,distance: training loop,0.045,11.7,0.023,0.517,0.234,0.098
+wisdm,5,float,original,-O2,loop in get_k_NN at knn.c:248,distance: feature loop,0.184,49.4,3.012,16.397,8.033,0.375
+wisdm,5,float,original,-O2,loop in select_k_nearest at knn.c:208,selection,0.125,33.6,0.117,0.936,0.467,0.251
+wisdm,5,float,original,-O2,loop in get_k_NN at knn.c:244,distance: training loop,0.032,8.5,0.023,0.74,0.14,0.164
+wisdm,20,double,original,-O2,loop in select_k_nearest at knn.c:208,selection,0.463,67.0,0.466,1.006,3.731,0.125
+wisdm,20,double,original,-O2,loop in get_k_NN at knn.c:248,distance: feature loop,0.167,24.2,3.012,18.027,16.066,0.187
+wisdm,20,double,original,-O2,loop in get_k_NN at knn.c:244,distance: training loop,0.015,2.2,0.023,1.558,0.234,0.098
+wisdm,20,float,original,-O2,loop in select_k_nearest at knn.c:208,selection,0.353,50.1,0.466,1.322,1.866,0.25
+wisdm,20,float,original,-O2,loop in get_k_NN at knn.c:248,distance: feature loop,0.216,30.6,3.012,13.967,8.033,0.375
+wisdm,20,float,original,-O2,loop in get_k_NN at knn.c:244,distance: training loop,0.076,10.8,0.023,0.308,0.14,0.164
+pamap2,3,double,original,-O2,loop in get_3_NN at knn.c:124,distance: feature loop,0.167,68.2,1.684,10.076,8.979,0.188
+pamap2,3,double,original,-O2,loop in select_3_nearest at knn.c:49,selection,0.016,6.5,0.006,0.388,0.05,0.12
+pamap2,3,double,original,-O2 -march=native,loop in get_3_NN at knn.c:124,distance: feature loop,0.422,72.8,1.684,3.991,8.979,0.188
+pamap2,3,double,original,-O2 -march=native,loop in get_3_NN at knn.c:120,distance: training loop,0.015,2.5,0.006,0.429,0.062,0.097
+pamap2,3,double,original,-Ofast -march=native -flto,loop in main at knn.c:120,other,0.077,22.7,0.069,0.888,0.162,0.426
+pamap2,3,double,original,-Ofast -march=native -flto,loop in main at knn.c:125,other,0.013,3.9,1.646,124.214,8.78,0.187
+pamap2,3,double,blocked,-O2,loop in distances_block at knn.c:88,distance: feature loop,0.194,42.2,1.684,8.665,8.979,0.188
+pamap2,3,double,blocked,-O2,loop in get_3_NN at knn.c:236,distance: feature loop,0.014,2.9,0.0,0.0,0.0,
+pamap2,3,double,blocked,-Ofast -march=native -flto,loop in main at knn.c:85,other,0.013,6.2,0.069,5.231,0.15,0.46
+pamap2,3,double,blocked,-Ofast -march=native -flto,loop in main at knn.c:89,other,0.013,6.1,1.646,126.53,13.169,0.125
+pamap2,3,double,simd,-O2,loop in distances_block at knn.c:78,distance: feature loop,0.152,41.7,1.684,11.076,13.469,0.125
+pamap2,3,double,simd,-O2 -march=native,loop in distances_block at knn.c:78,distance: feature loop,0.067,24.6,1.683,25.056,13.464,0.125
+pamap2,3,double,simd,-O2 -march=native,loop in get_3_NN at knn.c:236,distance: feature loop,0.013,4.8,0.0,0.0,0.05,0.0
+pamap2,3,double,simd,-Ofast -march=native -flto,loop in main at knn.c:78,other,0.054,27.5,1.683,30.927,8.976,0.188
+pamap2,3,float,original,-O2,loop in get_3_NN at knn.c:124,distance: feature loop,0.171,61.8,1.684,9.842,4.49,0.375
+pamap2,3,float,original,-O2,loop in select_3_nearest at knn.c:49,selection,0.015,5.3,0.006,0.424,0.025,0.24
+pamap2,3,float,original,-O2 -march=native,loop in get_3_NN at knn.c:124,distance: feature loop,0.415,79.6,1.684,4.052,4.49,0.375
+pamap2,3,float,original,-O2 -march=native,loop in get_3_NN at knn.c:120,distance: training loop,0.015,2.9,0.006,0.413,0.037,0.162
+pamap2,3,float,original,-Ofast -march=native -flto,loop in main at knn.c:120,other,0.036,17.3,1.715,47.972,2.282,0.752
+pamap2,3,float,blocked,-O2,loop in distances_block at knn.c:88,distance: feature loop,0.203,45.3,1.684,8.282,4.49,0.375
+pamap2,3,float,blocked,-Ofast -march=native -flto,loop in main at knn.c:85,other,0.012,9.4,1.715,144.524,2.27,0.756
+pamap2,3,float,simd,-O2,loop in distances_block at knn.c:78,distance: feature loop,0.013,5.9,1.683,129.392,6.732,0.25
+pamap2,3,float,simd,-Ofast -march=native -flto,loop in main at knn.c:78,other,0.012,6.2,1.683,144.098,4.488,0.375
+pamap2,5,double,original,-O2,loop in get_k_NN at knn.c:248,distance: feature loop,0.152,53.1,1.684,11.047,8.979,0.188
+pamap2,5,double,original,-O2,loop in get_k_NN at knn.c:244,distance: training loop,0.03,10.5,0.006,0.207,0.062,0.097
+pamap2,5,double,original,-O2,loop in select_k_nearest at knn.c:208,selection,0.015,5.1,0.031,2.109,0.249,0.124
+pamap2,5,float,original,-O2,loop in get_k_NN at knn.c:248,distance: feature loop,0.17,60.6,1.684,9.893,4.49,0.375
+pamap2,5,float,original,-O2,loop in select_k_nearest at knn.c:208,selection,0.015,5.4,0.031,2.035,0.125,0.248
+pamap2,5,float,original,-O2,loop in get_k_NN at knn.c:244,distance: training loop,0.015,5.4,0.006,0.415,0.037,0.162
+pamap2,20,double,original,-O2,loop in get_k_NN at knn.c:248,distance: feature loop,0.156,45.5,1.684,10.769,8.979,0.188
+pamap2,20,double,original,-O2,loop in select_k_nearest at knn.c:208,selection,0.094,27.3,0.124,1.329,0.996,0.124
+pamap2,20,double,original,-O2,loop in get_k_NN at knn.c:244,distance: training loop,0.031,9.0,0.006,0.202,0.062,0.097
+pamap2,20,float,original,-O2,loop in get_k_NN at knn.c:248,distance: feature loop,0.155,45.9,1.684,10.852,4.49,0.375
+pamap2,20,float,original,-O2,loop in select_k_nearest at knn.c:208,selection,0.138,40.9,0.124,0.9,0.498,0.249

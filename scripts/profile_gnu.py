@@ -15,7 +15,7 @@ Outputs go to results/profiling/<scenario>_k<K>_<type>/:
     gcov_summary.txt     - per-file / per-function coverage and branch summary
 Only these files are replaced; results from profile_intel.py are kept.
 """
-from common import (EXE, IS_WINDOWS, SRC, SRCS, build, clean, parse_args, print_highlights,
+from common import (EXE, IS_WINDOWS, SRCS, build, clean, parse_args, print_highlights,
                     run, run_to_file, write_program_output)
 
 # -no-pie is required on MinGW-w64: with PIE/ASLR gprof reports an empty profile.
@@ -36,12 +36,12 @@ def run_gcov(cfg, work):
     gc.mkdir(parents=True)
     # Compile file by file so each .gcda lands next to its .o in gc
     for f in SRCS:
-        run(["gcc", "-O0", "--coverage", *cfg.defs(), "-c", SRC / f, "-o", gc / f.replace(".c", ".o")])
-    run(["gcc", "--coverage", *sorted(gc.glob("*.o")), "-o", gc / EXE, "-lm"])
+        run(["gcc", "-O0", "--coverage", "-fopenmp", *cfg.defs(), "-c", cfg.src / f, "-o", gc / f.replace(".c", ".o")])
+    run(["gcc", "--coverage", "-fopenmp", *sorted(gc.glob("*.o")), "-o", gc / EXE, "-lm"])
     run_to_file([gc / EXE], gc / "program_output.txt", cwd=gc)
     gcov_dir = cfg.out / "gcov"
     gcov_dir.mkdir()
-    run_to_file(["gcov", "-b", "-c", "-f", "-o", gc, *(SRC / f for f in SRCS)],
+    run_to_file(["gcov", "-b", "-c", "-f", "-o", gc, *(cfg.src / f for f in SRCS)],
                 cfg.out / "gcov_summary.txt", cwd=gcov_dir)
 
 
@@ -50,10 +50,10 @@ def profile(cfg):
     cfg.out.mkdir(parents=True, exist_ok=True)
     clean(cfg.out, ["program_output.txt", "gprof_*.txt", "gcov", "gcov_summary.txt"])
     clean(cfg.work, ["gnu"])
-    label = cfg.opt.lstrip("-")
+    label = cfg.opt_tag
 
     print(f"== {cfg.name}: gprof ({cfg.opt})")
-    d = run_gprof(cfg, work, label, [cfg.opt])
+    d = run_gprof(cfg, work, label, cfg.opt.split())
     write_program_output(d / "program_output.txt", cfg.out / "program_output.txt")
 
     if label != "O0":

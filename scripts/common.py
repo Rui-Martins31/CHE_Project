@@ -24,6 +24,32 @@ ALL_K = [3, 5, 20]
 TYPES = {1: "double", 2: "float"}
 
 
+# Code versions (checkpoint 1.3). "original" is the professor's code, taken from git so the
+# checkpoint 1.1 profiles can be reproduced; the others build the current knn/src with these defines.
+REF_COMMIT = "28c8116"
+VERSIONS = {
+    "original": None,
+    "blocked": {"KNN_SIMD": 0, "KNN_OMP_THREADS": 0},   # fused top-k over blocks, serial
+    "simd": {"KNN_SIMD": 1, "KNN_OMP_THREADS": 0},      # + transposed training set and omp simd
+    "omp": {"KNN_SIMD": 0, "KNN_OMP_THREADS": 1},       # per-instance OpenMP threads
+    "simd_omp": {"KNN_SIMD": 1, "KNN_OMP_THREADS": 1},
+}
+
+
+def original_src():
+    """knn/src of REF_COMMIT, extracted once under knn/run/ref-<commit>."""
+    import io
+    import tarfile
+    target = ROOT / "knn" / "run" / f"ref-{REF_COMMIT}"
+    if not (target / "knn" / "src" / "knn.c").is_file():
+        archive = subprocess.run(["git", "archive", "--format=tar", REF_COMMIT, "knn/src"],
+                                 cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout
+        target.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(target)
+    return target / "knn" / "src"
+
+
 @dataclass
 class Config:
     scenario: str
@@ -32,14 +58,29 @@ class Config:
     opt: str = "-O2"
     specialized: int = 1
     use_sqrt: int = 1
+    version: str = "original"
 
     @property
     def type(self):
         return TYPES[self.dt]
 
     @property
+    def src(self):
+        return original_src() if self.version == "original" else SRC
+
+    @property
+    def opt_tag(self):
+        return "".join(c for c in self.opt.replace(" ", "_") if c.isalnum() or c == "_").strip("_")
+
+    @property
     def name(self):
-        return f"{self.scenario}_k{self.k}_{self.type}"
+        # the original at -O2 keeps the checkpoint 1.1 folder names
+        name = f"{self.scenario}_k{self.k}_{self.type}"
+        if self.version != "original":
+            name += f"_{self.version}"
+        if self.opt != "-O2":
+            name += f"_{self.opt_tag}"
+        return name
 
     @property
     def out(self):
@@ -63,6 +104,7 @@ class Config:
             "-DREAD=4", "-DDIMEM=0", "-DVERIFY=0", "-DSTREAMING=1", "-DNORMALIZE=1",
             f'-DTRAIN_PATH="{(data / "train2_norm.dat").as_posix()}"',
             f'-DTEST_PATH="{(data / "test2_notnorm.dat").as_posix()}"',
+            *(f"-D{key}={value}" for key, value in (VERSIONS[self.version] or {}).items()),
         ]
 
 
@@ -75,9 +117,12 @@ def parse_args(description, add_arguments=None):
                    help="1 = double, 2 = float (default: 1)")
     p.add_argument("--all", action="store_true",
                    help=f"run every configuration: {list(SCENARIOS)} x k={ALL_K} x {list(TYPES.values())}")
-    p.add_argument("--opt", default="O2", help="optimization level, e.g. O2 or O3 (default: O2)")
+    p.add_argument("--opt", default="O2",
+                   help='optimization flags without the first dash, e.g. O2 or "Ofast -march=native -flto" (default: O2)')
     p.add_argument("--specialized", type=int, default=1)
     p.add_argument("--use-sqrt", type=int, default=1)
+    p.add_argument("--version", action="append", choices=VERSIONS,
+                   help="code version (repeatable; default: original, the professor's code from git)")
     if add_arguments:
         add_arguments(p)
     args = p.parse_args()
@@ -85,18 +130,21 @@ def parse_args(description, add_arguments=None):
     opt = "-" + args.opt.lstrip("-")
     combos = (itertools.product(SCENARIOS, ALL_K, TYPES) if args.all
               else [(args.scenario, args.k, args.dt)])
-    configs = [Config(s, k, dt, opt, args.specialized, args.use_sqrt) for s, k, dt in combos]
+    versions = args.version or ["original"]
+    configs = [Config(s, k, dt, opt, args.specialized, args.use_sqrt, v)
+               for s, k, dt in combos for v in versions]
     return configs, args
 
 
-def run(cmd, cwd=None, stdout=None):
-    """Run a command (list of args, no shell); raise if it fails."""
-    subprocess.run([str(c) for c in cmd], cwd=cwd, stdout=stdout, check=True)
+def run(cmd, cwd=None, stdout=None, env=None):
+    """Run a command (list of args, no shell); raise if it fails. env: extra variables."""
+    full_env = {**os.environ, **env} if env else None
+    subprocess.run([str(c) for c in cmd], cwd=cwd, stdout=stdout, check=True, env=full_env)
 
 
-def run_to_file(cmd, path, cwd=None):
+def run_to_file(cmd, path, cwd=None, env=None):
     with open(path, "w") as f:
-        run(cmd, cwd=cwd, stdout=f)
+        run(cmd, cwd=cwd, stdout=f, env=env)
 
 
 # def build(cfg, exe, flags):
@@ -110,7 +158,8 @@ def build(cfg, exe, flags):
     # -no-pie disables ASLR relocation so binary instrumentation engines don't lose addresses
     # -Wl,--export-all-symbols forces function/loop symbol visibility in the PE binary header
     windows_flags = ["-no-pie", "-Wl,--export-all-symbols"] if IS_WINDOWS else []
-    run(["gcc", *flags, *windows_flags, *cfg.defs(), *SRCS, "-o", exe, "-lm"], cwd=SRC)
+    # -fopenmp: the current main.c/knn.c use OpenMP (no effect on the original code)
+    run(["gcc", *flags, "-fopenmp", *windows_flags, *cfg.defs(), *SRCS, "-o", exe, "-lm"], cwd=cfg.src)
 
 
 def clean(folder, patterns):

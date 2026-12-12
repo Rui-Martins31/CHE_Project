@@ -19,7 +19,7 @@ Only these files are replaced; results from profile_gnu.py are kept.
 """
 import subprocess
 
-from common import EXE, SRC, build, clean, find_tool, parse_args, run, run_to_file
+from common import EXE, build, clean, find_tool, parse_args, run, run_to_file
 
 ONEAPI = ["C:/Program Files (x86)/Intel/oneAPI", "/opt/intel/oneapi"]
 
@@ -29,45 +29,47 @@ def find_intel(name, override):
                                       for root in ONEAPI for n in (f"{name}.exe", name)])
 
 
-def run_vtune(vtune, cfg, exe, work, interval):
+def run_vtune(vtune, cfg, exe, work, interval, env):
     r = work / "vtune"
     knobs = ["-knob", f"sampling-interval={interval}"] if interval else []
     run_to_file([vtune, "-collect", "hotspots", *knobs, "-r", r, "--", exe],
-                work / "vtune_collect.log", cwd=work)
+                work / "vtune_collect.log", cwd=work, env=env)
     run([vtune, "-report", "summary", "-r", r, "-report-output", cfg.out / "vtune_summary.txt"])
     run([vtune, "-report", "hotspots", "-r", r, "-format", "csv", "-csv-delimiter", "comma",
          "-report-output", cfg.out / "vtune_hotspots.csv"])
     run([vtune, "-report", "top-down", "-r", r, "-report-output", cfg.out / "vtune_topdown.txt"])
 
 
-def run_advisor(advisor, cfg, exe, work):
+def run_advisor(advisor, cfg, exe, work, env):
     proj = work / "advisor"
     # roofline = survey (time per loop) + tripcounts with FLOP/memory counting (much slower)
     run_to_file([advisor, "--collect=roofline", f"--project-dir={proj}",
-                 f"--search-dir=src:r={SRC}", "--", exe],
-                work / "advisor_collect.log", cwd=work)
+                 f"--search-dir=src:r={cfg.src}", "--", exe],
+                work / "advisor_collect.log", cwd=work, env=env)
     run([advisor, "--report=roofline", f"--project-dir={proj}",
          f"--report-output={cfg.out / 'advisor_roofline.html'}"])
     run([advisor, "--report=survey", f"--project-dir={proj}", "--format=csv",
          f"--report-output={cfg.out / 'advisor_survey.csv'}"])
 
 
-def profile(cfg, tools, interval):
+def profile(cfg, tools, interval, threads):
     work = cfg.work / "intel"
     cfg.out.mkdir(parents=True, exist_ok=True)
     clean(cfg.out, [f"{name}_*" for name in tools])
     clean(cfg.work, ["intel"])
 
     exe = work / EXE
-    build(cfg, exe, [cfg.opt, "-g"])
+    build(cfg, exe, [*cfg.opt.split(), "-g"])
+    # main.c uses 16 threads when OMP_NUM_THREADS is unset; only the *omp versions start threads
+    env = {"OMP_NUM_THREADS": str(threads)}
 
     for name, path in tools.items():
-        print(f"== {cfg.name}: {name} ({cfg.opt} -g)")
+        print(f"== {cfg.name}: {name} ({cfg.opt} -g, OMP_NUM_THREADS={threads})")
         try:
             if name == "vtune":
-                run_vtune(path, cfg, exe, work, interval)
+                run_vtune(path, cfg, exe, work, interval, env)
             else:
-                run_advisor(path, cfg, exe, work)
+                run_advisor(path, cfg, exe, work, env)
         except subprocess.CalledProcessError as e:
             # keep going: one tool failing should not lose the other's results
             print(f"   {name} failed (exit {e.returncode}); see {work / f'{name}_collect.log'}")
@@ -82,6 +84,8 @@ def main():
         p.add_argument("--advisor", help="path to advisor executable")
         p.add_argument("--interval", type=float,
                        help="VTune sampling interval in ms (default: VTune's, ~10 ms)")
+        p.add_argument("--threads", type=int, default=1,
+                       help="OMP_NUM_THREADS for the *omp versions (default: 1)")
 
     configs, args = parse_args("Profile HAR-kNN with Intel VTune and Advisor.", add_arguments)
 
@@ -99,7 +103,7 @@ def main():
         return
 
     for cfg in configs:
-        profile(cfg, tools, args.interval)
+        profile(cfg, tools, args.interval, args.threads)
 
 
 if __name__ == "__main__":
