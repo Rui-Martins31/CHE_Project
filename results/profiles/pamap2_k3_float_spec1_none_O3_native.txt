@@ -3,7 +3,8 @@ Flat profile:
 Each sample counts as 0.01 seconds.
   %   cumulative   self              self     total           
  time   seconds   seconds    calls  us/call  us/call  name    
-100.00      0.13     0.13     1008   128.97   128.97  knn_classifyinstance_3
+100.00      0.13     0.13     1008   128.97   128.97  get_3_NN
+  0.00      0.13     0.00     1008     0.00   128.97  knn_classifyinstance_3
   0.00      0.13     0.00     1008     0.00     0.00  minmax_normalize_point
   0.00      0.13     0.00     1008     0.00     0.00  put
   0.00      0.13     0.00     1008     0.00     0.00  select_3_nearest

@@ -1,0 +1,15 @@
+date: 2026-12-12T09:01:18
+machine: LENOVO 21QWS35G00
+cpu: Intel(R) Core(TM) Ultra 7 265H (16 logical CPUs)
+ram_GB: 63.4
+os: Microsoft Windows 11 Business build 26300 (10.0.26300)
+power_scheme: Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+power_mode_on_AC: Best performance
+on_AC_power: yes (Win32_Battery.BatteryStatus=2)
+gcc: gcc (MinGW-W64 x86_64-ucrt-posix-seh, built by Brecht Sanders, r8) 13.2.0
+make: mingw32-make
+pinned_cpu: 12
+warmup_runs: 1
+repeats: 10
+energy: RAPL through Windows 'Energy Meter' counters (RAPL_Package0_PKG, RAPL_Package0_PP0), kNN window [end - kNN time, end]
+idle_power_before_measuring: package 5.20 W, cores 0.80 W (10 s)
