@@ -74,9 +74,11 @@ function Measure-Once {
   $tl.Add(@($sw.Elapsed.TotalSeconds, $pkg.RawValue, $cores.RawValue, $freq.NextSample()))
   $out = $outTask.Result + $errTask.Result
 
-  $knn = [double]::NaN; $acc = [double]::NaN
+  $knn = [double]::NaN; $acc = [double]::NaN; $wrong = [double]::NaN; $right = [double]::NaN
   if ($out -match 'Total execution time:\s+([0-9.]+) s') { $knn = [double]$Matches[1] }
   if ($out -match 'accuracy = ([0-9.]+)') { $acc = [double]$Matches[1] }
+  if ($out -match 'classifications wrong = (\d+)') { $wrong = [double]$Matches[1] }
+  if ($out -match 'classifications right = (\d+)') { $right = [double]$Matches[1] }
 
   $first = $tl[0]; $last = $tl[$tl.Count - 1]
   $pkgJ = ($last[1] - $first[1]) * $PWH_TO_J
@@ -97,7 +99,7 @@ function Measure-Once {
     if ($span -gt 0) { $kPkgJ *= $knn / $span; $kCoresJ *= $knn / $span }
   }
   [pscustomobject]@{
-    exit_code = $p.ExitCode; wall_s = $wall; knn_s = $knn; accuracy = $acc
+    exit_code = $p.ExitCode; wall_s = $wall; knn_s = $knn; accuracy = $acc; wrong = $wrong; right = $right
     pkg_J = $pkgJ; cores_J = $coresJ; pkg_W = $pkgJ / $wall; freq_MHz = $f
     knn_pkg_J = $kPkgJ; knn_cores_J = $kCoresJ; knn_pkg_W = $kPkgJ / $knn; knn_freq_MHz = $kF
     samples = $tl.Count
@@ -112,7 +114,7 @@ $rows = for ($r = 1; $r -le $Reps; $r++) {
   if ($m.exit_code -ne 0) { break }   # crashed binary: no point repeating
 }
 $inv = [Globalization.CultureInfo]::InvariantCulture
-$cols = 'rep','exit_code','wall_s','knn_s','accuracy','pkg_J','cores_J','pkg_W','freq_MHz','knn_pkg_J','knn_cores_J','knn_pkg_W','knn_freq_MHz','samples'
+$cols = 'rep','exit_code','wall_s','knn_s','accuracy','wrong','right','pkg_J','cores_J','pkg_W','freq_MHz','knn_pkg_J','knn_cores_J','knn_pkg_W','knn_freq_MHz','samples'
 $lines = @($cols -join ',') + ($rows | ForEach-Object {
   $row = $_; ($cols | ForEach-Object { ([double]$row.$_).ToString('G6', $inv) }) -join ','
 })

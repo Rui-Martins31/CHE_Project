@@ -72,8 +72,9 @@ coverage.xml
 
 results/profiling/
 
-# Experiment results (regenerate with scripts/experiments.py and scripts/analyze.py)
-results/experiments/
+# Trial sweeps (python scripts/run_experiments.py --out results/trial.csv)
+results/trial*
+results/charts_trial/
 
 # Python
 __pycache__/

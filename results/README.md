@@ -264,59 +264,228 @@ Start-Process $edge -ArgumentList (Resolve-Path "results\figures\task_graph_knn.
 
 ## Code variants × GCC options (checkpoint 1.2)
 
-The aim is to measure execution time, accuracy, energy, power, clock frequency and the top-5 hotspots of every code variant compiled with every GCC option set.
-Everything is automated by [`scripts/experiments.py`](../scripts/experiments.py) (make calls, runs, measurements, profiling) and [`scripts/analyze.py`](../scripts/analyze.py) (tables and charts).
+Every code variant of the original program is compiled with every GCC flag set, and each build is measured for time, energy, power and clock frequency in the same runs.
+The gains of each version are computed against the original build.
+
+Scripts:
+
+| Script | What it does |
+|---|---|
+| [`scripts/run_experiments.py`](../scripts/run_experiments.py) | The whole sweep: build, profile, measure, then tables and charts |
+| [`scripts/experiment.py`](../scripts/experiment.py) | One configuration: `make` call, measurement, gprof, CSV row, setup record |
+| [`scripts/measure.ps1`](../scripts/measure.ps1) | Runs one binary 1 + N times, pinned to a P-core, and reads time, RAPL energy and frequency |
+| [`scripts/charts.py`](../scripts/charts.py) | Gains over the original, Markdown tables and charts |
+| [`scripts/run_config.py`](../scripts/run_config.py) | Builds and measures a single configuration (for quick checks) |
+
+### Experimental setup
+
+| | |
+|---|---|
+| Machine | Lenovo laptop, model 21QWS35G00 |
+| CPU | Intel Core Ultra 7 265H: 6 P-cores (logical CPUs 0, 1, 10–13), 8 E-cores and 2 low-power E-cores, 16 threads (no Hyper-Threading) |
+| RAM | 64 GB |
+| OS | Windows 11 Business, build 26300 |
+| Power | On AC power; power plan *Balanced* with power mode *Best performance* |
+| Compiler | `gcc (MinGW-W64 x86_64-ucrt-posix-seh, built by Brecht Sanders, r8) 13.2.0` (Strawberry Perl), `mingw32-make` |
+| Energy | Intel RAPL, read through the Windows *Energy Meter* performance counters |
+| Idle package power | 5.7 W package, 1.2 W cores, with nothing running (10 s, just before measuring) |
+| Final sweep | 11 Dec 2026 22:39 to 12 Dec 06:25 (about 7 h 45 min) |
+
+Every run of `run_experiments.py` writes these facts as it found them to `results/experiments_setup.txt`: date, CPU, RAM, OS build, power plan and mode, AC or battery, gcc version, pinned CPU, number of runs and the idle power just before measuring.
+The table above was taken from the file of the final sweep.
 
 ### Experiment matrix
 
 | | Values |
 |---|---|
-| k | 3, 5, 20 |
+| Scenario | WISDM, PAMAP2 |
+| K | 3, 5, 20 |
 | Data type | double (`DT=1`), float (`DT=2`) |
-| Specialization | not specialized, specialized (`SPECIALIZED=1`, only k = 3) |
-| Square root | `sqrt` (`USE_SQRT=1 MATH_TYPE=0`), `sqrtf` (`MATH_TYPE=1`, float only), none (`USE_SQRT=0`) |
-| Optimisation level | `-Os`, `-O1`, `-O2`, `-O3`, `-Ofast`, `-O3 -fno-tree-vectorize`, `-O3 -fno-inline` |
+| Specialization | generic (`SPECIALIZED=0`), specialised (`SPECIALIZED=1`, only exists for K = 3) |
+| Square root | with (`USE_SQRT=1`, `MATH_TYPE=1`: `sqrt` for double, `sqrtf` for float), without (`USE_SQRT=0`) |
+| Optimisation level | `-Os`, `-O1`, `-O2`, `-O3`, `-Ofast`, `-O3 -fno-tree-vectorize` (*novec* in the charts), `-O3 -fno-inline` (*noinline*) |
 | Extra flags | none, `-march=native`, `-flto`, `-march=native -flto` |
 
-That is 20 code variants × 28 flag sets = 560 binaries per scenario, 1120 in total.
-`sqrtf` is only a separate variant for float: for double the code calls `sqrt` either way.
-The **baseline** is the original code: double, `sqrt`, specialized for k = 3, `-O2`.
+Per scenario there are 16 code variants (8 for K = 3, 4 each for K = 5 and 20) and 28 flag sets: 448 configurations per scenario, **896 in total**.
 
-### Running
+**Baseline** (the original build), one per scenario and K: double, `sqrt`, `-O2`, no extra flags, specialised for K = 3 (generic for K = 5 and 20, where no specialised code exists).
+For each version:
 
-From the repository root, in Git Bash, with the laptop **on AC power** and other programs closed:
+- speedup = baseline time / time (> 1 is faster)
+- energy gain = baseline energy / energy (> 1 uses less energy)
+- power ratio = power / baseline power (> 1 draws more power)
 
-```sh
-pip install matplotlib gprof2dot              # once
-python scripts/experiments.py all             # build + run + profile + analyze (several hours)
-
-# or step by step / on a subset (every option of the script can filter):
-python scripts/experiments.py list  --scenario wisdm --k 3
-python scripts/experiments.py build --scenario wisdm
-python scripts/experiments.py run   --scenario wisdm --opt O2 O3 --extra "" native
-python scripts/experiments.py profile --scenario wisdm --opt O2
-python scripts/analyze.py
-```
-
-Every step skips work that is already done (binaries in `knn/bin/exp/`, CSVs in `results/experiments/raw/`), so an interrupted campaign continues where it stopped; `--force` redoes it.
-
-- **build** calls `make comp` with `K`, `DT`, `SPECIALIZED`, `USE_SQRT`, `MATH_TYPE`, `OPT` and `TARGET` for each variant, in parallel. Build logs sit next to each binary.
-- **run** runs each binary 1 + 10 times (1 warm-up, `--reps 10`) through [`scripts/measure.ps1`](../scripts/measure.ps1), in shuffled order so slow drifts (temperature, background load) spread over all variants.
-- **profile** builds with `make comprofiling` (`-g -pg`, plus `-no-pie` on Windows), runs 3 times and sums the `gmon.out` files (`gprof -s`), keeps the flat profile and call graph (`gprof.txt`), the top-5 functions (`top.csv`) and the call graph as `callgraph.dot` (gprof2dot; rendered to `callgraph.svg` when Graphviz `dot` is installed, otherwise open the `.dot` in <https://dreampuf.github.io/GraphvizOnline>).
-- **analyze** writes `summary.csv` (medians per variant, speedup and energy gain vs baseline), `hotspots.csv`, `summary.md` and the charts in `results/experiments/charts/`.
+All three are for the kNN phase, from the medians of the runs.
 
 ### How time, energy, power and frequency are measured
 
-- **Time**: the program's own timer around the kNN loop (`Total execution time`), and the wall time of the whole process. The median of the 10 runs is reported.
-- **Energy**: the Windows *Energy Meter* performance counters, which expose Intel RAPL (`RAPL_Package0_PKG` = whole CPU package, `RAPL_Package0_PP0` = cores). They need no admin rights or drivers and refresh about every 8 ms.
-  `measure.ps1` polls them every ~3 ms during the run. The kNN loop is the last phase of the program, so the kNN energy is taken from the window [end − kNN time, end]. Whole-process energy is also kept (`pkg_J`).
-- **Power** = energy / time (package).
-- **Frequency**: the *Actual Frequency* counter of the logical CPU the program runs on, averaged over the kNN window.
-- The program is pinned to one P-core (logical CPU 12 by default, `--cpu`; P-cores of the Core Ultra 7 265H are 0, 1, 10–13) and runs at high priority. The measuring script pins itself to an E-core, so polling does not compete with the program.
+`run_experiments.py` works in three phases, so that compiling never runs at the same time as a measurement:
+
+1. **Build** every configuration into its own binary (`knn/bin/exp/<configuration>.exe`), 8 builds in parallel.
+2. **Profile** every configuration once with gprof (`make comprofiling`): the top-5 functions go into the CSV and the flat profile into `results/profiles/<configuration>.txt`.
+3. **Measure.** First the script waits 60 s (`--settle`) so the CPU cools down and background work started by the builds finishes (for example the antivirus scanning the new binaries), and records the idle power.
+   Then it runs every binary through `measure.ps1`, in shuffled order (fixed seed), so slow drifts such as temperature are spread over all versions instead of hitting one group of flags.
+
+`measure.ps1` runs each binary 1 time as warm-up and then 10 times:
+
+- **Pinning.** The program runs on logical CPU 12, a P-core, at high priority. The measuring script pins itself to an E-core (CPU 2), so polling the counters does not take time from the program.
+- **Time** is the program's own timer around the kNN loop (`Total execution time`). The wall time of the whole process is also kept.
+- **Energy.** The *Energy Meter* counters `RAPL_Package0_PKG` (whole CPU package) and `RAPL_Package0_PP0` (cores) are polled about every 2 ms during the run; they refresh about every 8 ms.
+  The kNN loop is the last phase of the program, so the kNN energy is the energy in the window [end − kNN time, end]. Package energy is the one reported; core energy is kept in the CSV.
+- **Power** = kNN package energy / kNN time, per run.
+- **Frequency** is the *Actual Frequency* counter of CPU 12, averaged over the kNN window.
+- **Exactness.** The number of wrong classifications must be the same in every run of a configuration, or the row is marked `fail`. Versions whose count differs from the baseline are listed in the gains tables.
+
+The CSV keeps the median of each metric over the 10 runs, and the per-run times, energies and frequencies. A run whose frequency is well below the others had something else running on the package at the time.
+
+### Running
+
+From the repository root, with the Python environment active (see [Python scripts](../README.md#python-scripts) for the one-time setup), the laptop **on AC power**, other programs closed and the machine left alone:
+
+```sh
+# a short trial first (192 configurations, about 1.5 hours): -O2, -O3, -Ofast, each with and without -march=native
+python scripts/run_experiments.py --opt O2 O3 Ofast --lto 0 --out results/trial.csv
+
+# the full sweep (896 configurations, about 7-8 hours: run it overnight)
+python scripts/run_experiments.py
+
+# other uses
+python scripts/run_experiments.py --list --scenario wisdm --k 3        # what would run
+python scripts/run_experiments.py --charts-only                         # tables and charts again from the CSV
+python scripts/run_config.py --scenario wisdm --k 3 --dtype double --specialized 1 --sqrt sqrt --opt=-O2 --repeats 10
+```
+
+Configurations already in the CSV are skipped, so an interrupted sweep continues where it stopped when you run the same command again.
+Filters: `--scenario`, `--k`, `--dtype`, `--opt` (`Os O1 O2 O3 Ofast O3-novec O3-noinline`), `--march 0 1`, `--lto 0 1`.
+Other options: `--repeats`, `--warmup`, `--cpu`, `--settle`, `--no-profile`, `--no-shuffle`, `--out`.
+
+### Output
+
+| File | Content |
+|---|---|
+| `results/experiments.csv` | One row per configuration: classifications, kNN time, energy (package and cores), power and frequency (medians); process wall time and energy; per-run times, energies and frequencies; top-5 gprof functions |
+| `results/experiments_setup.txt` | Machine, toolchain, power settings and idle power of the run |
+| `results/experiments_gains.csv` | Every configuration with speedup, energy gain and power ratio over its baseline |
+| `results/experiments_gains.md` | Baseline, fastest and least-energy version per scenario and K; every code variant at `-O2`; median gains per flag set; versions that are not exact; failures |
+| `results/charts/<scenario>_speedup_heatmap.png`, `_energy_gain_heatmap.png` | Gain of each code variant (rows) with each flag set (columns) |
+| `results/charts/<scenario>_opt_levels.png` | Time, energy, power and frequency of the original code at each optimisation level |
+| `results/charts/<scenario>_march_lto.png` | Same for `-march=native` and `-flto` added to `-O3` |
+| `results/charts/<scenario>_time_vs_energy.png` | Energy against time for every version |
+| `results/profiles/<configuration>.txt` | gprof flat profile of each configuration |
+
+A run with `--out results/<name>.csv` writes `results/<name>_setup.txt`, `results/<name>_gains.*` and `results/charts_<name>/` instead.
+
+### Results
+
+All 896 configurations ran 10 times without failing, and **every version is exact**: each one makes the same number of wrong classifications as its baseline, `-Ofast` included.
+
+| Scenario | K | Wrong classifications |
+|---|---|---|
+| WISDM | 3 / 5 / 20 | 791 / 762 / 770 |
+| PAMAP2 | 3 / 5 / 20 | 236 / 216 / 217 |
+
+The per-run times vary little: the coefficient of variation is 0.8% at the median and 2.9% at the 95th percentile.
+One configuration was disturbed by something else on the machine during the sweep: WISDM, K = 3, float, generic, `sqrtf`, `-O3 -fno-inline`.
+It ran at 3402 MHz and 32.6 W, while every other configuration ran at 4360–4500 MHz.
+It was measured again on its own after the sweep, with the same procedure (the last idle-power line in `experiments_setup.txt`). The second measurement ran at 4497 MHz and 14.4 W, and it is the one in the CSV and in every number below.
+
+Full tables: [`experiments_gains.md`](experiments_gains.md). Charts: [`charts/`](charts/).
+
+#### Best version per scenario and K
+
+In every case the fastest version is float with `-Ofast -march=native -flto`.
+The version with the least energy is always float with `-Ofast -march=native`, but it is not always the same version as the fastest:
+
+- sometimes it uses `sqrtf` where the fastest uses no square root, or the reverse;
+- for PAMAP2 with K = 20 it is built without `-flto`.
+
+The best time and the best energy in the table can therefore come from different versions. Their times differ by 4% at most.
+
+| Scenario | K | Baseline time (s) | Best time (s) | Speedup | Baseline energy (J) | Best energy (J) | Energy gain |
+|---|---|---|---|---|---|---|---|
+| WISDM | 3 | 0.296 | 0.067 | 4.41 | 5.16 | 1.10 | 4.71 |
+| WISDM | 5 | 0.386 | 0.159 | 2.42 | 7.77 | 2.32 | 3.36 |
+| WISDM | 20 | 0.723 | 0.502 | 1.44 | 10.77 | 6.88 | 1.57 |
+| PAMAP2 | 3 | 0.191 | 0.029 | 6.56 | 3.64 | 0.45 | 8.18 |
+| PAMAP2 | 5 | 0.219 | 0.053 | 4.11 | 4.16 | 0.72 | 5.80 |
+| PAMAP2 | 20 | 0.306 | 0.145 | 2.11 | 5.04 | 1.98 | 2.54 |
+
+The gains are larger for PAMAP2 than for WISDM, and they get smaller as K grows.
+The likely reason for the K trend is that the flags speed up the distance computation, while the work of keeping the K nearest neighbours grows with K and is not vectorised. This should be confirmed with VTune and Advisor in the next stage.
+
+#### Optimisation levels
+
+Medians over the code variants (the *Flag sets* tables in [`experiments_gains.md`](experiments_gains.md)):
+
+- `-O1`, `-O2` and `-O3 -fno-tree-vectorize` perform about the same.
+- `-O3` is 4–24% faster than `-O2`; `-O3 -fno-inline` is close to `-O3`.
+- `-Os` is slower than the original everywhere: 0.65–0.89× over the code variants.
+
+So inlining does not matter much here, while vectorisation does.
+
+`-Ofast` gives the largest gain of any single flag: a median speedup of 1.26–2.21 over the code variants, depending on the scenario and K.
+It helps float much more than double. Against `-O3` with the same other flags, the median speedup of `-Ofast` is **2.21 for float** and **1.34 for double**.
+The likely explanation:
+
+- `-Ofast` turns on `-ffast-math`, which lets GCC reorder the floating-point sum of the distance and vectorise it.
+- A 256-bit AVX register holds 8 floats but only 4 doubles, so float gains more.
+
+In this data set the reordering never changes a classification.
+
+#### `-march=native` and `-flto`
+
+`-march=native` only helps together with `-O3` or `-Ofast`, and it is in the best version everywhere.
+With `-Os`, `-O2` and `-O3 -fno-tree-vectorize` it makes the program much slower: the median speedup falls to 0.45–0.79.
+The cause has not been found yet. These are the flag sets in which the main loops are not vectorised, so the AVX code generated for the scalar parts is a suspect. It should be looked at with VTune.
+
+`-flto` alone changes little at `-O1`, `-O3` and `-Ofast`.
+It makes `-Os` less slow: from 0.65–0.89× to 0.85–1.01×.
+The other exception is `-O2 -flto` and `-O2 -march=native -flto`, whose effect depends on the scenario:
+
+- PAMAP2: 1.09–1.16× faster than the original;
+- WISDM: 0.59–0.96×.
+
+#### Code variants
+
+The effect of each change to the code is measured between two configurations that differ only in that change, with the median over all the others.
+For float against double, `sqrtf` is paired with `sqrt`.
+
+| Change | Median speedup | Median energy gain |
+|---|---|---|
+| float instead of double, all flag sets | 1.04 | 1.15 |
+| float instead of double, `-Ofast` flag sets | 1.47 | 1.69 |
+| float instead of double, other flag sets | 1.03 | 1.12 |
+| no square root instead of `sqrt`, double | 1.03 | 1.04 |
+| no square root instead of `sqrtf`, float | 1.02 | 1.03 |
+| specialised instead of generic, K = 3 | 1.10 (0.85–1.69) | 1.09 |
+
+- **Float** only pays off in time when the compiler is allowed to vectorise the sum (`-Ofast`). Without `-Ofast`, it still saves energy through lower power.
+- **Removing the square root** gains little. There is one square root per training point, against a loop over all the features, so it is a small part of the work.
+- **The specialised K = 3 code** is about 10% faster than the generic code in the median. The gain varies with the flags.
+
+#### Time, energy, power and frequency
+
+- **Time and energy agree.** The log speedup and the log energy gain have a correlation of 0.96 over the 896 versions.
+  The ranking by energy is almost the ranking by time: 492 versions are faster than their baseline, and 556 use less energy.
+- **Energy gains are larger than speedups** in 729 of 896 versions (81%), because the optimised versions draw less power.
+  The median power ratio is 0.90 overall and 0.84 for the 56 versions that are more than 2× faster.
+  All configurations draw between 12.7 and 23.4 W, and 98% of them between 13.3 and 20.6 W.
+- **The frequency does not change** with the flags: all 896 configurations ran at 4360–4500 MHz on the pinned P-core (894 of them above 4400 MHz).
+  So the lower power comes from the code that runs, not from the CPU slowing down. The cause has not been measured yet.
+
+#### Summary
+
+- Best option tried: float, `-Ofast -march=native -flto` and, for K = 3, the specialised code. This gives 1.4–6.6× speedup and 1.5–8.2× less energy, with the same classifications.
+- `-Ofast` is the flag that matters most, and float is what lets it pay off.
+- Avoid `-Os`, and `-march=native` without `-O3` or `-Ofast`: they make the program slower and use more energy.
+- These results suggest where to start in the next stage: the distance loop is vectorised by the compiler only under `-ffast-math`, and the neighbour-list update limits the gain at large K.
 
 ### Caveats
 
-- RAPL measures the whole package, so background activity is included. Keep the machine idle and compare medians.
+- RAPL measures the whole package, so background activity is included. Keep the machine idle; the per-run frequencies show which runs were disturbed, and the median of 10 runs absorbs a few of them.
+- The counters refresh about every 8 ms, and the fastest kNN loops take 0.03–0.07 s (PAMAP2 and WISDM, K = 3, `-Ofast -march=native -flto`), so the energy of those versions is the least precise: their gains are best read together with the time gains.
+- The whole-process columns (`wall_median_s`, `process_energy_median_J`) include process start-up and reading the `.dat` files, which vary a lot from run to run. The gains use the kNN phase only.
+- `-Ofast` enables `-ffast-math`, which may change which neighbours are found; the gains tables list every version whose classifications differ from the baseline.
 - With `-flto` most functions are inlined into `main`, so gprof shows `main` as the only hotspot. The `-O3 -fno-inline` builds show the real split.
-- `-Ofast` enables `-ffast-math`, which may change the accuracy; `summary.md` lists variants whose accuracy differs from the baseline.
-- `-march=native` on MinGW-w64 may produce AVX code that crashes (GCC cannot align the stack to 32 bytes on Windows x64). Crashes are recorded as `crashed` and shown as `×` in the heatmaps.
+- `-march=native` with MinGW-w64 can produce AVX code that crashes, because GCC cannot align the stack to 32 bytes on Windows x64. A crashed build is recorded as `fail` and shown as `×` in the heatmaps.
+- An earlier time-only sweep (committed on 23 Oct, not pinned to a core, no machine or power settings recorded) is in the git history as the previous `results/experiments.csv`. It is not comparable with these measurements and is not used.

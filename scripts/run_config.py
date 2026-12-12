@@ -1,7 +1,10 @@
 """Run one HAR-kNN configuration.
 
 Example:
-  python scripts/run_config.py --scenario wisdm --k 3 --dtype 0 --specialized 1 --sqrt sqrt --opt -O2 --repeats 10 --profile
+  python scripts/run_config.py --scenario wisdm --k 3 --dtype 0 --specialized 1 --sqrt sqrt --opt=-O2 --repeats 10 --profile
+
+Measured through scripts/measure.ps1 (time and RAPL energy, pinned to a P-core);
+the binary is kept in knn/bin/exp/.
 """
 
 import argparse

@@ -3,6 +3,7 @@ Flat profile:
 Each sample counts as 0.01 seconds.
   %   cumulative   self              self     total           
  time   seconds   seconds    calls  Ts/call  Ts/call  name    
- 97.26      0.71     0.71                             knn.c.90869957
-  2.74      0.73     0.02                             _init
-  0.00      0.73     0.00        2     0.00     0.00  frame_dummy
+ 76.27      0.45     0.45                             main
+ 11.86      0.52     0.07                             __fpclassifyf
+ 11.86      0.59     0.07                             sqrtf
+  0.00      0.59     0.00        4     0.00     0.00  __gcc_deregister_frame
