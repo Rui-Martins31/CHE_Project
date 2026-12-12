@@ -45,9 +45,9 @@ Use both scenarios: WISDM and PAMAP2 (K = 3, 5, 20; float and double).
 
 ### 1.3 Improve CPU performance
 
-- [ ] Code transformations in `knn_classifyinstance` (and helpers, if useful)
+- [x] Code transformations in `knn_classifyinstance` (and helpers, if useful): fused top-k kept; local query copy and squared distance tried and reverted ([results/optimizations.csv](results/optimizations.csv))
 - [ ] Parallelization with OpenMP
-- [ ] Verify results stay exact after each change
+- [x] Verify results stay exact after each change ([scripts/verify.py](scripts/verify.py): compares every instance's class with the original code; re-run it after each new version)
 - [ ] Use VTune and Advisor on each new version
 - [ ] Show the position of each version in the Roofline model
 - [ ] Fill the final table: throughput (inferences/s) and energy efficiency (inferences/mJ) for each scenario and K
@@ -82,5 +82,11 @@ Scenario: WISDM, K = 3, float.
   - [ ] Results and their analysis
   - [ ] Optimizations not evaluated but expected to have significant impact
   - [ ] Report the OpenMP attempts (the guide asks for experiments that did not help, too). Tomás's version (fused top-k, OpenMP, batches of 256 instances) is in `knn/` from checkpoint 1.3 onwards. The batching breaks the streaming assumption (instances must be classified one at a time), so it has to be reworked, or reported only as an experiment that does not fit the scenario. The attempts are recorded in [results/optimizations.csv](results/optimizations.csv) (written by [scripts/tune_batch_threads.py](scripts/tune_batch_threads.py)). An unpinned run with one instance at a time was slower with more threads (16 threads about 2× slower than 1), so per-instance OpenMP does not pay off either; measure it properly before quoting numbers.
+  - [ ] Report the changes made to the original code that are not optimizations:
+    - `VERIFY=1` did not compile: `main.c` passed `new_known_points` (does not exist) to `verify_results`. Typo for `new_points`, fixed.
+    - `main.c` included `key-READ4-k*.dat`, but the datasets only ship `key-READ1-k*.dat`. Changed the includes to `key-READ1`.
+    - `VERIFY` only works with `STREAMING=0`: with `STREAMING=1` the inferred class is never stored in the point, so the check would compare the true labels with the key. This is the original design (see the comment in the classification loop). The Makefile now has `VERIFY ?= 0` and `STREAMING ?= 1`, so `make VERIFY=1 STREAMING=0` works.
+    - The shipped keys do not match the original code (READ = 4, `-O2`, float and double alike): WISDM K = 3/5/20 differ in 25/8/12 instances; PAMAP2 K = 3 and K = 20 match. PAMAP2 `key-READ1-k5.dat` has 1050 values for 1008 test instances, so it belongs to another data set. With READ = 1 the original also differs (WISDM 26/9/14). Exactness is therefore checked against the original program's own output ([scripts/verify.py](scripts/verify.py), reference commit 28c8116 at `-O2`); the key comparison is reported for information only.
+    - Result (2026-12-12): the fused top-k + OpenMP + batching version is exact in all 12 configurations at `-O2` and at `-Ofast -march=native -flto`, with 16 threads and with 3 threads and batch 1.
   - [ ] WISDM size: the statement's table says n = 4336, m = 1082, but the data and all results use n = 7383, m = 3163. Ask the professor.
 - [ ] Presentation and discussion

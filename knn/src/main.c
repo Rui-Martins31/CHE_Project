@@ -151,13 +151,13 @@
 #if VERIFY == 1  // verify if classifications are still as the golden ones
 	CLASS_ID_TYPE key[NUM_NEW_POINTS] = {
 		#if K == 20
-			#include "key-READ4-k20.dat"
+			#include "key-READ1-k20.dat"
 		#elif K == 3
-			#include "key-READ4-k3.dat"
+			#include "key-READ1-k3.dat"
 		#elif K == 5
-			#include "key-READ4-k5.dat"
+			#include "key-READ1-k5.dat"
 		#elif K == 7
-			#include "key-READ4-k7.dat"
+			#include "key-READ1-k7.dat"
 		#endif
 	};
 #endif
@@ -302,7 +302,7 @@ int main() {
 	#endif
 
 	#if VERIFY == 1
-		verify_results(num_new_points, new_known_points, key);
+		verify_results(num_new_points, new_points, key);
 	#endif
 
 	#if TIMING == 1

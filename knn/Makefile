@@ -38,6 +38,11 @@ MATH_TYPE ?= 1
 
 READ ?= 4
 
+# 1: compare the classes with key-READ1-k$(K).dat (needs STREAMING=0, which stores the classes)
+VERIFY ?= 0
+# 1: normalize each instance inside the classification loop; 0: normalize all before
+STREAMING ?= 1
+
 # Queries classified in one pass over the training set.
 KNN_BATCH ?= 256
 
@@ -105,7 +110,7 @@ CFLAGS = $(OPT) \
 	-D USE_SQRT=$(USE_SQRT) \
 	-D NUM_FEATURES=$(NUM_FEATURES) \
 	-D SCENARIO_FEATURES=$(SCENARIO_FEATURES) \
-	-D READ=$(READ) -D DIMEM=0 -D VERIFY=0 -D STREAMING=1 -D NORMALIZE=1 \
+	-D READ=$(READ) -D DIMEM=0 -D VERIFY=$(VERIFY) -D STREAMING=$(STREAMING) -D NORMALIZE=1 \
 	-D KNN_BATCH=$(KNN_BATCH) \
 	-D TRAIN_PATH=\"$(TRAIN_PATH)\" \
 	-D TEST_PATH=\"$(TEST_PATH)\"
