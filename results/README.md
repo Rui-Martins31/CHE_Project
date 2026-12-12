@@ -377,12 +377,108 @@ A run with `--out results/<name>.csv` writes `results/<name>_setup.txt`, `result
 
 ### Results
 
-*To be written after the full sweep.* The analysis should cover:
+All 896 configurations ran 10 times without failing, and **every version is exact**: each one makes the same number of wrong classifications as its baseline, `-Ofast` included.
 
-- which optimisation levels and extra flags help, and which do not (for example, flags that make the program slower or use more energy);
-- the effect of each code variant: float against double, without the square root, specialised against generic;
-- whether time and energy gains agree, and how power and frequency change;
-- which versions are not exact (classifications differ from the original), if any.
+| Scenario | K | Wrong classifications |
+|---|---|---|
+| WISDM | 3 / 5 / 20 | 791 / 762 / 770 |
+| PAMAP2 | 3 / 5 / 20 | 236 / 216 / 217 |
+
+The per-run times vary little: the coefficient of variation is 0.8% at the median and 2.9% at the 95th percentile.
+One configuration was disturbed by something else on the machine during the sweep: WISDM, K = 3, float, generic, `sqrtf`, `-O3 -fno-inline`.
+It ran at 3402 MHz and 32.6 W, while every other configuration ran at 4360–4500 MHz.
+It was measured again on its own after the sweep, with the same procedure (the last idle-power line in `experiments_setup.txt`). The second measurement ran at 4497 MHz and 14.4 W, and it is the one in the CSV and in every number below.
+
+Full tables: [`experiments_gains.md`](experiments_gains.md). Charts: [`charts/`](charts/).
+
+#### Best version per scenario and K
+
+In every case the fastest version is float with `-Ofast -march=native -flto`.
+The version with the least energy is always float with `-Ofast -march=native`, but it is not always the same version as the fastest:
+
+- sometimes it uses `sqrtf` where the fastest uses no square root, or the reverse;
+- for PAMAP2 with K = 20 it is built without `-flto`.
+
+The best time and the best energy in the table can therefore come from different versions. Their times differ by 4% at most.
+
+| Scenario | K | Baseline time (s) | Best time (s) | Speedup | Baseline energy (J) | Best energy (J) | Energy gain |
+|---|---|---|---|---|---|---|---|
+| WISDM | 3 | 0.296 | 0.067 | 4.41 | 5.16 | 1.10 | 4.71 |
+| WISDM | 5 | 0.386 | 0.159 | 2.42 | 7.77 | 2.32 | 3.36 |
+| WISDM | 20 | 0.723 | 0.502 | 1.44 | 10.77 | 6.88 | 1.57 |
+| PAMAP2 | 3 | 0.191 | 0.029 | 6.56 | 3.64 | 0.45 | 8.18 |
+| PAMAP2 | 5 | 0.219 | 0.053 | 4.11 | 4.16 | 0.72 | 5.80 |
+| PAMAP2 | 20 | 0.306 | 0.145 | 2.11 | 5.04 | 1.98 | 2.54 |
+
+The gains are larger for PAMAP2 than for WISDM, and they get smaller as K grows.
+The likely reason for the K trend is that the flags speed up the distance computation, while the work of keeping the K nearest neighbours grows with K and is not vectorised. This should be confirmed with VTune and Advisor in the next stage.
+
+#### Optimisation levels
+
+Medians over the code variants (the *Flag sets* tables in [`experiments_gains.md`](experiments_gains.md)):
+
+- `-O1`, `-O2` and `-O3 -fno-tree-vectorize` perform about the same.
+- `-O3` is 4–24% faster than `-O2`; `-O3 -fno-inline` is close to `-O3`.
+- `-Os` is slower than the original everywhere: 0.65–0.89× over the code variants.
+
+So inlining does not matter much here, while vectorisation does.
+
+`-Ofast` gives the largest gain of any single flag: a median speedup of 1.26–2.21 over the code variants, depending on the scenario and K.
+It helps float much more than double. Against `-O3` with the same other flags, the median speedup of `-Ofast` is **2.21 for float** and **1.34 for double**.
+The likely explanation:
+
+- `-Ofast` turns on `-ffast-math`, which lets GCC reorder the floating-point sum of the distance and vectorise it.
+- A 256-bit AVX register holds 8 floats but only 4 doubles, so float gains more.
+
+In this data set the reordering never changes a classification.
+
+#### `-march=native` and `-flto`
+
+`-march=native` only helps together with `-O3` or `-Ofast`, and it is in the best version everywhere.
+With `-Os`, `-O2` and `-O3 -fno-tree-vectorize` it makes the program much slower: the median speedup falls to 0.45–0.79.
+The cause has not been found yet. These are the flag sets in which the main loops are not vectorised, so the AVX code generated for the scalar parts is a suspect. It should be looked at with VTune.
+
+`-flto` alone changes little at `-O1`, `-O3` and `-Ofast`.
+It makes `-Os` less slow: from 0.65–0.89× to 0.85–1.01×.
+The other exception is `-O2 -flto` and `-O2 -march=native -flto`, whose effect depends on the scenario:
+
+- PAMAP2: 1.09–1.16× faster than the original;
+- WISDM: 0.59–0.96×.
+
+#### Code variants
+
+The effect of each change to the code is measured between two configurations that differ only in that change, with the median over all the others.
+For float against double, `sqrtf` is paired with `sqrt`.
+
+| Change | Median speedup | Median energy gain |
+|---|---|---|
+| float instead of double, all flag sets | 1.04 | 1.15 |
+| float instead of double, `-Ofast` flag sets | 1.47 | 1.69 |
+| float instead of double, other flag sets | 1.03 | 1.12 |
+| no square root instead of `sqrt`, double | 1.03 | 1.04 |
+| no square root instead of `sqrtf`, float | 1.02 | 1.03 |
+| specialised instead of generic, K = 3 | 1.10 (0.85–1.69) | 1.09 |
+
+- **Float** only pays off in time when the compiler is allowed to vectorise the sum (`-Ofast`). Without `-Ofast`, it still saves energy through lower power.
+- **Removing the square root** gains little. There is one square root per training point, against a loop over all the features, so it is a small part of the work.
+- **The specialised K = 3 code** is about 10% faster than the generic code in the median. The gain varies with the flags.
+
+#### Time, energy, power and frequency
+
+- **Time and energy agree.** The log speedup and the log energy gain have a correlation of 0.96 over the 896 versions.
+  The ranking by energy is almost the ranking by time: 492 versions are faster than their baseline, and 556 use less energy.
+- **Energy gains are larger than speedups** in 729 of 896 versions (81%), because the optimised versions draw less power.
+  The median power ratio is 0.90 overall and 0.84 for the 56 versions that are more than 2× faster.
+  All configurations draw between 12.7 and 23.4 W, and 98% of them between 13.3 and 20.6 W.
+- **The frequency does not change** with the flags: all 896 configurations ran at 4360–4500 MHz on the pinned P-core (894 of them above 4400 MHz).
+  So the lower power comes from the code that runs, not from the CPU slowing down. The cause has not been measured yet.
+
+#### Summary
+
+- Best option tried: float, `-Ofast -march=native -flto` and, for K = 3, the specialised code. This gives 1.4–6.6× speedup and 1.5–8.2× less energy, with the same classifications.
+- `-Ofast` is the flag that matters most, and float is what lets it pay off.
+- Avoid `-Os`, and `-march=native` without `-O3` or `-Ofast`: they make the program slower and use more energy.
+- These results suggest where to start in the next stage: the distance loop is vectorised by the compiler only under `-ffast-math`, and the neighbour-list update limits the gain at large K.
 
 ### Caveats
 
