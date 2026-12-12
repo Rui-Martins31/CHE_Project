@@ -288,10 +288,11 @@ Scripts:
 | Power | On AC power; power plan *Balanced* with power mode *Best performance* |
 | Compiler | `gcc (MinGW-W64 x86_64-ucrt-posix-seh, built by Brecht Sanders, r8) 13.2.0` (Strawberry Perl), `mingw32-make` |
 | Energy | Intel RAPL, read through the Windows *Energy Meter* performance counters |
-| Idle package power | ≈ 7 W with nothing running (measured before the sweep, 10 s) |
+| Idle package power | 5.7 W package, 1.2 W cores, with nothing running (10 s, just before measuring) |
+| Final sweep | 11 Dec 2026 22:39 to 12 Dec 06:25 (about 7 h 45 min) |
 
 Every run of `run_experiments.py` writes these facts as it found them to `results/experiments_setup.txt`: date, CPU, RAM, OS build, power plan and mode, AC or battery, gcc version, pinned CPU, number of runs and the idle power just before measuring.
-The table above was taken from that file; check it against the file of the final run.
+The table above was taken from the file of the final sweep.
 
 ### Experiment matrix
 
@@ -386,7 +387,7 @@ A run with `--out results/<name>.csv` writes `results/<name>_setup.txt`, `result
 ### Caveats
 
 - RAPL measures the whole package, so background activity is included. Keep the machine idle; the per-run frequencies show which runs were disturbed, and the median of 10 runs absorbs a few of them.
-- The counters refresh about every 8 ms, and the fastest kNN loops take about 0.1 s, so the energy window can be off by a few percent for those versions.
+- The counters refresh about every 8 ms, and the fastest kNN loops take 0.03–0.07 s (PAMAP2 and WISDM, K = 3, `-Ofast -march=native -flto`), so the energy of those versions is the least precise: their gains are best read together with the time gains.
 - The whole-process columns (`wall_median_s`, `process_energy_median_J`) include process start-up and reading the `.dat` files, which vary a lot from run to run. The gains use the kNN phase only.
 - `-Ofast` enables `-ffast-math`, which may change which neighbours are found; the gains tables list every version whose classifications differ from the baseline.
 - With `-flto` most functions are inlined into `main`, so gprof shows `main` as the only hotspot. The `-O3 -fno-inline` builds show the real split.

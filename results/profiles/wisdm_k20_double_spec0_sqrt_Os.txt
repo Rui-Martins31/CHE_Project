@@ -3,17 +3,21 @@ Flat profile:
 Each sample counts as 0.01 seconds.
   %   cumulative   self              self     total           
  time   seconds   seconds    calls  us/call  us/call  name    
- 51.52      0.17     0.17     3163    53.75   104.33  get_k_NN
- 48.48      0.33     0.16     3163    50.58    50.58  select_k_nearest
-  0.00      0.33     0.00     3163     0.00     0.00  copy_k_nearest
-  0.00      0.33     0.00     3163     0.00   104.33  knn_classifyinstance
-  0.00      0.33     0.00     3163     0.00     0.00  minmax_normalize_point
-  0.00      0.33     0.00     3163     0.00     0.00  plurality_voting
-  0.00      0.33     0.00     3163     0.00     0.00  put
-  0.00      0.33     0.00        2     0.00     0.00  read_data_points
-  0.00      0.33     0.00        1     0.00     0.00  timer_destroy
-  0.00      0.33     0.00        1     0.00     0.00  timer_get_ms
-  0.00      0.33     0.00        1     0.00     0.00  timer_get_s
-  0.00      0.33     0.00        1     0.00     0.00  timer_init
-  0.00      0.33     0.00        1     0.00     0.00  timer_start
-  0.00      0.33     0.00        1     0.00     0.00  timer_stop
+ 46.58      0.34     0.34     3163   107.49   107.49  select_k_nearest
+ 35.62      0.60     0.26     3163    82.20   189.69  get_k_NN
+ 10.96      0.68     0.08                             sqrt
+  5.48      0.72     0.04                             __fpclassify
+  1.37      0.73     0.01                             signbit
+  0.00      0.73     0.00     3163     0.00     0.00  copy_k_nearest
+  0.00      0.73     0.00     3163     0.00   189.69  knn_classifyinstance
+  0.00      0.73     0.00     3163     0.00     0.00  minmax_normalize_point
+  0.00      0.73     0.00     3163     0.00     0.00  plurality_voting
+  0.00      0.73     0.00     3163     0.00     0.00  put
+  0.00      0.73     0.00        2     0.00     0.00  output_minmax
+  0.00      0.73     0.00        2     0.00     0.00  read_data_points
+  0.00      0.73     0.00        1     0.00     0.00  timer_destroy
+  0.00      0.73     0.00        1     0.00     0.00  timer_get_ms
+  0.00      0.73     0.00        1     0.00     0.00  timer_get_s
+  0.00      0.73     0.00        1     0.00     0.00  timer_init
+  0.00      0.73     0.00        1     0.00     0.00  timer_start
+  0.00      0.73     0.00        1     0.00     0.00  timer_stop

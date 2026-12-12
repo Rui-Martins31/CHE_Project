@@ -3,14 +3,14 @@ Flat profile:
 Each sample counts as 0.01 seconds.
   %   cumulative   self              self     total           
  time   seconds   seconds    calls  us/call  us/call  name    
- 91.43      0.32     0.32     3163   101.17   110.65  get_3_NN
-  8.57      0.35     0.03     3163     9.48     9.48  select_3_nearest
-  0.00      0.35     0.00     3163     0.00   110.65  knn_classifyinstance_3
-  0.00      0.35     0.00     3163     0.00     0.00  minmax_normalize_point
-  0.00      0.35     0.00     3163     0.00     0.00  put
-  0.00      0.35     0.00        2     0.00     0.00  read_data_points
-  0.00      0.35     0.00        1     0.00     0.00  timer_destroy
-  0.00      0.35     0.00        1     0.00     0.00  timer_get_s
-  0.00      0.35     0.00        1     0.00     0.00  timer_init
-  0.00      0.35     0.00        1     0.00     0.00  timer_start
-  0.00      0.35     0.00        1     0.00     0.00  timer_stop
+ 95.65      0.22     0.22     3163    69.55    72.72  get_3_NN
+  4.35      0.23     0.01     3163     3.16     3.16  select_3_nearest
+  0.00      0.23     0.00     3163     0.00    72.72  knn_classifyinstance_3
+  0.00      0.23     0.00     3163     0.00     0.00  minmax_normalize_point
+  0.00      0.23     0.00     3163     0.00     0.00  put
+  0.00      0.23     0.00        2     0.00     0.00  read_data_points
+  0.00      0.23     0.00        1     0.00     0.00  timer_destroy
+  0.00      0.23     0.00        1     0.00     0.00  timer_get_s
+  0.00      0.23     0.00        1     0.00     0.00  timer_init
+  0.00      0.23     0.00        1     0.00     0.00  timer_start
+  0.00      0.23     0.00        1     0.00     0.00  timer_stop

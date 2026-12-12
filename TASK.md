@@ -35,13 +35,13 @@ Use both scenarios: WISDM and PAMAP2 (K = 3, 5, 20; float and double).
 
 ### 1.2 Characterize code versions with gcc flags
 
-- [ ] Describe the experimental setup (CPU, RAM, OS, gcc version, power measurement tool) ([results/README.md](results/README.md#experimental-setup))
+- [x] Describe the experimental setup (CPU, RAM, OS, gcc version, power measurement tool) ([results/README.md](results/README.md#experimental-setup))
 - [x] Choose the gcc flag sets to compare: 7 levels (`-Os`, `-O1`, `-O2`, `-O3`, `-Ofast`, `-O3 -fno-tree-vectorize`, `-O3 -fno-inline`) × with/without `-march=native` × with/without `-flto` ([scripts/experiment.py](scripts/experiment.py))
 - [x] Choose the code variants to compare: `K`, `DT`, `SPECIALIZED` (K = 3 only), with or without the square root ([scripts/experiment.py](scripts/experiment.py))
-- [ ] Measure execution time for each version
-- [ ] Measure power dissipation for each version
-- [ ] Measure energy consumption for each version
-- [ ] Compute the gains over the original code and plot them ([scripts/charts.py](scripts/charts.py))
+- [x] Measure execution time for each version
+- [x] Measure power dissipation for each version
+- [x] Measure energy consumption for each version
+- [x] Compute the gains over the original code and plot them ([scripts/charts.py](scripts/charts.py))
 
 ### 1.3 Improve CPU performance
 

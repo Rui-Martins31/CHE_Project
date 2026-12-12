@@ -3,17 +3,20 @@ Flat profile:
 Each sample counts as 0.01 seconds.
   %   cumulative   self              self     total           
  time   seconds   seconds    calls  us/call  us/call  name    
-100.00      0.21     0.21     1008   208.33   208.33  get_3_NN
-  0.00      0.21     0.00     1008     0.00     0.00  copy_3_nearest
-  0.00      0.21     0.00     1008     0.00   208.33  knn_classifyinstance_3
-  0.00      0.21     0.00     1008     0.00     0.00  minmax_normalize_point
-  0.00      0.21     0.00     1008     0.00     0.00  plurality_voting_3
-  0.00      0.21     0.00     1008     0.00     0.00  put
-  0.00      0.21     0.00     1008     0.00     0.00  select_3_nearest
-  0.00      0.21     0.00        2     0.00     0.00  read_data_points
-  0.00      0.21     0.00        1     0.00     0.00  timer_destroy
-  0.00      0.21     0.00        1     0.00     0.00  timer_get_ms
-  0.00      0.21     0.00        1     0.00     0.00  timer_get_s
-  0.00      0.21     0.00        1     0.00     0.00  timer_init
-  0.00      0.21     0.00        1     0.00     0.00  timer_start
-  0.00      0.21     0.00        1     0.00     0.00  timer_stop
+ 73.53      0.25     0.25     1008   248.02   267.86  get_3_NN
+ 11.76      0.29     0.04                             sqrt
+  8.82      0.32     0.03                             __fpclassify
+  5.88      0.34     0.02     1008    19.84    19.84  select_3_nearest
+  0.00      0.34     0.00     1008     0.00     0.00  copy_3_nearest
+  0.00      0.34     0.00     1008     0.00   267.86  knn_classifyinstance_3
+  0.00      0.34     0.00     1008     0.00     0.00  minmax_normalize_point
+  0.00      0.34     0.00     1008     0.00     0.00  plurality_voting_3
+  0.00      0.34     0.00     1008     0.00     0.00  put
+  0.00      0.34     0.00        2     0.00     0.00  output_minmax
+  0.00      0.34     0.00        2     0.00     0.00  read_data_points
+  0.00      0.34     0.00        1     0.00     0.00  timer_destroy
+  0.00      0.34     0.00        1     0.00     0.00  timer_get_ms
+  0.00      0.34     0.00        1     0.00     0.00  timer_get_s
+  0.00      0.34     0.00        1     0.00     0.00  timer_init
+  0.00      0.34     0.00        1     0.00     0.00  timer_start
+  0.00      0.34     0.00        1     0.00     0.00  timer_stop
