@@ -15,6 +15,84 @@
 #include "knn.h"
 #include "params.h"
 
+/*
+* Distance of the instance to a block of nb training points [i0, i0 + nb).
+* Same arithmetic, in the same order, as the original distance loop.
+*
+* KNN_SIMD == 0: one training point at a time, features in the inner loop.
+* KNN_SIMD == 1: features in the outer loop and training points in the inner
+*   loop, vectorized with "omp simd" over a transposed copy of the training set
+*   (train_t[j][i] = feature j of point i, contiguous across points). Each
+*   point still accumulates its features in order j = 0..d-1, so the distances
+*   are the same as in the scalar loop.
+*/
+#if DIST_METHOD == 1
+	#define ACCUMULATE(acc, a, b) do { DATA_TYPE diff_ = (a) - (b); (acc) += diff_ * diff_; } while (0)
+	#if USE_SQRT == 1 && MATH_TYPE == 1 && DT == 2
+		#define FINISH(acc) ((acc) = sqrtf(acc))
+	#elif USE_SQRT == 1
+		#define FINISH(acc) ((acc) = sqrt(acc))
+	#else
+		#define FINISH(acc) ((void)0)
+	#endif
+#elif DIST_METHOD == 2
+	#if MATH_TYPE == 1 && DT == 2
+		#define ACCUMULATE(acc, a, b) ((acc) += fabsf((a) - (b)))
+	#else
+		#define ACCUMULATE(acc, a, b) ((acc) += fabs((a) - (b)))
+	#endif
+	#define FINISH(acc) ((void)0)
+#endif
+
+#if KNN_SIMD == 1
+// Rows padded to a multiple of 16 values so every block starts aligned.
+#define TRAIN_STRIDE ((NUM_KNOWN_POINTS + 15) / 16 * 16)
+static DATA_TYPE train_t[NUM_FEATURES][TRAIN_STRIDE] __attribute__((aligned(64)));
+#endif
+
+void knn_init_training(Point *known_points, int num_points) {
+	#if KNN_SIMD == 1
+	for (int i = 0; i < num_points; i++)
+		for (int j = 0; j < NUM_FEATURES; j++)
+			train_t[j][i] = known_points[i].features[j];
+	#else
+	(void)known_points;
+	(void)num_points;
+	#endif
+}
+
+static inline void distances_block(const Point *new_point, const Point *known_points,
+	int i0, int nb, int num_features, DATA_TYPE *dist) {
+
+	#if KNN_SIMD == 1
+	(void)known_points;
+	#pragma omp simd
+	for (int b = 0; b < nb; b++)
+		dist[b] = (DATA_TYPE) 0.0;
+
+	for (int j = 0; j < num_features; j++) {
+		const DATA_TYPE q = new_point->features[j];
+		const DATA_TYPE *col = &train_t[j][i0];
+		#pragma omp simd
+		for (int b = 0; b < nb; b++)
+			ACCUMULATE(dist[b], q, col[b]);
+	}
+
+	#pragma omp simd
+	for (int b = 0; b < nb; b++)
+		FINISH(dist[b]);
+	#else
+	for (int b = 0; b < nb; b++) {
+		const Point *p = &known_points[i0 + b];
+		DATA_TYPE distance = (DATA_TYPE) 0.0;
+		for (int j = 0; j < num_features; j++)
+			ACCUMULATE(distance, (DATA_TYPE) new_point->features[j], (DATA_TYPE) p->features[j]);
+		FINISH(distance);
+		dist[b] = distance;
+	}
+	#endif
+}
+
 #if SPECIALIZED == 1 && K == 3
 #define SWAP(a,b,c) c = a; a = b; b = c;  
 
@@ -131,60 +209,52 @@ static void insert3(DATA_TYPE distance, int index, CLASS_ID_TYPE cid,
 void get_3_NN(Point *new_point, Point *known_points, int num_points,
 	BestPoint *best_points, int num_features) {
 
-	// Running top-3, split across threads on the training points.
-	// Each thread keeps its own 3. The merge uses (distance, index):
-	// strict <, then the smaller training index, matching select_3_nearest.
+	// Running top-3 over blocks of training points. With KNN_OMP_THREADS the
+	// blocks are split across threads; each thread keeps its own 3. The merge
+	// uses (distance, index): strict <, then the smaller training index,
+	// matching select_3_nearest.
 	DATA_TYPE md1 = MAX_FP_VAL, md2 = MAX_FP_VAL, md3 = MAX_FP_VAL;
 	int di1 = -1, di2 = -1, di3 = -1;
 	CLASS_ID_TYPE c1 = 0, c2 = 0, c3 = 0;
 
+	#if KNN_OMP_THREADS == 1
 	#pragma omp parallel
+	#endif
 	{
 		DATA_TYPE p1 = MAX_FP_VAL, p2 = MAX_FP_VAL, p3 = MAX_FP_VAL;
 		int i1 = -1, i2 = -1, i3 = -1;
 		CLASS_ID_TYPE k1 = 0, k2 = 0, k3 = 0;
+		DATA_TYPE dist[KNN_BLOCK];
 
+		#if KNN_OMP_THREADS == 1
 		#pragma omp for nowait schedule(static)
-		for (int i = 0; i < num_points; i++) {
-			DATA_TYPE distance = (DATA_TYPE) 0.0;
+		#endif
+		for (int i0 = 0; i0 < num_points; i0 += KNN_BLOCK) {
+			int nb = num_points - i0 < KNN_BLOCK ? num_points - i0 : KNN_BLOCK;
+			distances_block(new_point, known_points, i0, nb, num_features, dist);
 
-			#if DIST_METHOD == 1
-			for (int j = 0; j < num_features; j++) {
-				DATA_TYPE diff = (DATA_TYPE) new_point->features[j] - (DATA_TYPE) known_points[i].features[j];
-				distance += diff * diff;
-			}
-			#if USE_SQRT == 1
-				#if MATH_TYPE == 1 && DT == 2
-					distance = sqrtf(distance);
-				#else
-					distance = sqrt(distance);
-				#endif
-			#endif
-			#elif DIST_METHOD == 2
-			for (int j = 0; j < num_features; j++) {
-				#if MATH_TYPE == 1 && DT == 2
-				DATA_TYPE absdiff = fabsf((DATA_TYPE) new_point->features[j] - (DATA_TYPE) known_points[i].features[j]);
-				#else
-				DATA_TYPE absdiff = fabs((DATA_TYPE) new_point->features[j] - (DATA_TYPE) known_points[i].features[j]);
-				#endif
-				distance += absdiff;
-			}
-			#endif
-
-			CLASS_ID_TYPE cid = known_points[i].classification_id;
-			if (distance < p1) {
-				p3 = p2; i3 = i2; k3 = k2;
-				p2 = p1; i2 = i1; k2 = k1;
-				p1 = distance; i1 = i; k1 = cid;
-			} else if (distance < p2) {
-				p3 = p2; i3 = i2; k3 = k2;
-				p2 = distance; i2 = i; k2 = cid;
-			} else if (distance < p3) {
-				p3 = distance; i3 = i; k3 = cid;
+			for (int b = 0; b < nb; b++) {
+				DATA_TYPE distance = dist[b];
+				if (distance < p3) {
+					int i = i0 + b;
+					CLASS_ID_TYPE cid = known_points[i].classification_id;
+					if (distance < p1) {
+						p3 = p2; i3 = i2; k3 = k2;
+						p2 = p1; i2 = i1; k2 = k1;
+						p1 = distance; i1 = i; k1 = cid;
+					} else if (distance < p2) {
+						p3 = p2; i3 = i2; k3 = k2;
+						p2 = distance; i2 = i; k2 = cid;
+					} else {
+						p3 = distance; i3 = i; k3 = cid;
+					}
+				}
 			}
 		}
 
+		#if KNN_OMP_THREADS == 1
 		#pragma omp critical
+		#endif
 		{
 			insert3(p1, i1, k1, &md1, &md2, &md3, &di1, &di2, &di3, &c1, &c2, &c3);
 			insert3(p2, i2, k2, &md1, &md2, &md3, &di1, &di2, &di3, &c1, &c2, &c3);
@@ -405,7 +475,9 @@ void get_k_NN(Point *new_point, Point *known_points, int num_points,
 		best_c[t] = 0;
 	}
 
+	#if KNN_OMP_THREADS == 1
 	#pragma omp parallel
+	#endif
 	{
 		DATA_TYPE pd[k];
 		int pi[k];
@@ -415,49 +487,36 @@ void get_k_NN(Point *new_point, Point *known_points, int num_points,
 			pi[t] = -1;
 			pc[t] = 0;
 		}
+		DATA_TYPE dist[KNN_BLOCK];
 
+		#if KNN_OMP_THREADS == 1
 		#pragma omp for nowait schedule(static)
-		for (int i = 0; i < num_points; i++) {
-			DATA_TYPE distance = (DATA_TYPE) 0.0;
+		#endif
+		for (int i0 = 0; i0 < num_points; i0 += KNN_BLOCK) {
+			int nb = num_points - i0 < KNN_BLOCK ? num_points - i0 : KNN_BLOCK;
+			distances_block(new_point, known_points, i0, nb, num_features, dist);
 
-			#if DIST_METHOD == 1
-			for (int j = 0; j < num_features; j++) {
-				DATA_TYPE diff = (DATA_TYPE) new_point->features[j] - (DATA_TYPE) known_points[i].features[j];
-				distance += diff * diff;
-			}
-			#if USE_SQRT == 1
-				#if MATH_TYPE == 1 && DT == 2
-					distance = sqrtf(distance);
-				#else
-					distance = sqrt(distance);
-				#endif
-			#endif
-			#elif DIST_METHOD == 2
-			for (int j = 0; j < num_features; j++) {
-				#if MATH_TYPE == 1 && DT == 2
-				DATA_TYPE absdiff = fabsf((DATA_TYPE) new_point->features[j] - (DATA_TYPE) known_points[i].features[j]);
-				#else
-				DATA_TYPE absdiff = fabs((DATA_TYPE) new_point->features[j] - (DATA_TYPE) known_points[i].features[j]);
-				#endif
-				distance += absdiff;
-			}
-			#endif
-
-			if (distance < pd[k - 1]) {
-				int slot = k - 1;
-				while (slot > 0 && distance < pd[slot - 1]) {
-					pd[slot] = pd[slot - 1];
-					pi[slot] = pi[slot - 1];
-					pc[slot] = pc[slot - 1];
-					slot--;
+			for (int b = 0; b < nb; b++) {
+				DATA_TYPE distance = dist[b];
+				if (distance < pd[k - 1]) {
+					int i = i0 + b;
+					int slot = k - 1;
+					while (slot > 0 && distance < pd[slot - 1]) {
+						pd[slot] = pd[slot - 1];
+						pi[slot] = pi[slot - 1];
+						pc[slot] = pc[slot - 1];
+						slot--;
+					}
+					pd[slot] = distance;
+					pi[slot] = i;
+					pc[slot] = known_points[i].classification_id;
 				}
-				pd[slot] = distance;
-				pi[slot] = i;
-				pc[slot] = known_points[i].classification_id;
 			}
 		}
 
+		#if KNN_OMP_THREADS == 1
 		#pragma omp critical
+		#endif
 		{
 			for (int t = 0; t < k; t++)
 				merge_neighbor(pd[t], pi[t], pc[t], k, best_d, best_i, best_c);

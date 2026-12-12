@@ -25,8 +25,23 @@
 #endif
 
 #ifndef KNN_BATCH
-#define KNN_BATCH 256
+#define KNN_BATCH 1 // instances per pass over the training set; >1 is the (non-streaming) batching experiment
 #endif
+
+#ifndef KNN_SIMD
+#define KNN_SIMD 0 // 1: transposed training set + "omp simd" across training points
+#endif
+
+#ifndef KNN_OMP_THREADS
+#define KNN_OMP_THREADS 1 // 1: split the training points across OpenMP threads for each instance
+#endif
+
+#ifndef KNN_BLOCK
+#define KNN_BLOCK 256 // training points whose distances are computed together
+#endif
+
+// Prepare the training set (the transposed copy when KNN_SIMD == 1). Call once, before classifying.
+void knn_init_training(Point *known_points, int num_points);
 
 #if SPECIALIZED == 1 && K == 3
 void copy_3_nearest(BestPoint *dist_points, BestPoint *best_points);

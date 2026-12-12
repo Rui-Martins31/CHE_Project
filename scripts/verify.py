@@ -120,7 +120,8 @@ def main():
     parser.add_argument("--dtype", choices=tuple(DTYPES))
     parser.add_argument("--specialized", type=int, choices=(0, 1),
                         help="default: 1 for K = 3, 0 otherwise")
-    parser.add_argument("--opt", default="-O2", help="flags for the current code (default -O2)")
+    parser.add_argument("--opt", default="-O2",
+                        help="flags for the current code (default -O2); a single flag needs the = form: --opt=-O3")
     parser.add_argument("--threads", type=int, help="OMP_NUM_THREADS for the current code")
     parser.add_argument("--make-var", action="append", default=[], metavar="NAME=VALUE",
                         help="extra make variable for the current code, e.g. KNN_BATCH=1")

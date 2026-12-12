@@ -217,6 +217,10 @@ int main() {
 		minmax_normalize(min, max, num_new_points, new_points, num_features);
 	#endif
 	
+	// prepare the training set (knowledge base) for the kNN version built: a
+	// transposed copy when KNN_SIMD == 1, nothing otherwise
+	knn_init_training(known_points, num_known_points);
+
     printf("Executing kNN...\n");
 
 	#if TIMING == 1
@@ -233,20 +237,58 @@ int main() {
 	// instances arriving as streaming data.
 	// Here assume that the loop below needs to run in serial mode and the
 	// value of num_new_points is just to test
-    // Classify KNN_BATCH instances per parallel pass over the training set.
-    // Classes are still emitted in arrival order. This waits for a batch
-    // before classifying, so it is not one-instance-at-a-time streaming.
+	#if KNN_BATCH <= 1
+    for (int i = 0; i < num_new_points; i++) {
+
+		// get instance to classify
+		// in a streaming implementation this might be something like:
+		// get(new_point);
+		Point *new_point = &new_points[i];
+
+		#if STREAMING == 1
+		// normalize the point to classify
+		minmax_normalize_point(min, max, new_point, num_features);
+		#endif
+
+		// classify
+		#if SPECIALIZED == 1 && K == 3
+        CLASS_ID_TYPE instance_class = knn_classifyinstance_3(new_point,
+                                       known_points, num_known_points, num_features);
+		#else
+        CLASS_ID_TYPE instance_class = knn_classifyinstance(new_point, k, num_classes,
+                                       known_points, num_known_points, num_features);
+		#endif
+
+		#if ACCURACY
+			if(new_point->classification_id != instance_class) fail++;
+		#endif
+
+        // The following store the inferred class in the point structure
+        // In practice and especially in streaming operation, this
+        // may not be done and the class is output to the subsequent
+        // stages of the application
+        // For now this is used to verify the results by comparing
+        // the class obtained for each point to a golden class
+		// for now: output the inferred class of the instance
+		put(&instance_class, 0, "class id:"); // 0 is the id used for char
+
+		#if STREAMING == 0 // store the inferred class: we don't need the label anymore
+		new_point->classification_id = instance_class;
+		#endif
+    }
+	#else
+    // Experiment (not streaming): classify KNN_BATCH instances per parallel
+    // pass over the training set. Classes are still emitted in arrival order,
+    // but each instance waits for its batch to fill before it is classified.
     for (int i = 0; i < num_new_points; ) {
 		int nbatch = num_new_points - i;
 		if (nbatch > KNN_BATCH)
 			nbatch = KNN_BATCH;
 
-		for (int t = 0; t < nbatch; t++) {
-			Point *new_point = &new_points[i + t];
-			#if STREAMING == 1
-			minmax_normalize_point(min, max, new_point, num_features);
-			#endif
-		}
+		#if STREAMING == 1
+		for (int t = 0; t < nbatch; t++)
+			minmax_normalize_point(min, max, &new_points[i + t], num_features);
+		#endif
 
 		CLASS_ID_TYPE classes[KNN_BATCH];
 		#if SPECIALIZED == 1 && K == 3
@@ -273,6 +315,7 @@ int main() {
 		}
 		i += nbatch;
     }
+	#endif
 
 	#if TIMING == 1
 		timer_stop(timer);

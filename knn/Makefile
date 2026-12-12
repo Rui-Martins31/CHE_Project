@@ -43,8 +43,15 @@ VERIFY ?= 0
 # 1: normalize each instance inside the classification loop; 0: normalize all before
 STREAMING ?= 1
 
-# Queries classified in one pass over the training set.
-KNN_BATCH ?= 256
+# Instances classified per pass over the training set. 1: streaming (one at a time,
+# as in the original). >1: batching experiment, breaks the streaming scenario.
+KNN_BATCH ?= 1
+# 1: transposed training set + "omp simd" across training points
+KNN_SIMD ?= 0
+# 1: split each instance's training points across OpenMP threads
+KNN_OMP_THREADS ?= 1
+# training points whose distances are computed together
+KNN_BLOCK ?= 256
 
 #compiler optimizations
 OPT ?= -O2
@@ -112,6 +119,7 @@ CFLAGS = $(OPT) \
 	-D SCENARIO_FEATURES=$(SCENARIO_FEATURES) \
 	-D READ=$(READ) -D DIMEM=0 -D VERIFY=$(VERIFY) -D STREAMING=$(STREAMING) -D NORMALIZE=1 \
 	-D KNN_BATCH=$(KNN_BATCH) \
+	-D KNN_SIMD=$(KNN_SIMD) -D KNN_OMP_THREADS=$(KNN_OMP_THREADS) -D KNN_BLOCK=$(KNN_BLOCK) \
 	-D TRAIN_PATH=\"$(TRAIN_PATH)\" \
 	-D TEST_PATH=\"$(TEST_PATH)\"
 
