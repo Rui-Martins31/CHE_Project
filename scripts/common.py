@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "knn" / "src"
 SRCS = ["knn.c", "utils.c", "timer.c", "io.c", "features.c", "main.c"]
+REPEAT_MAIN = ROOT / "scripts" / "repeat_main.c"  # profiling driver, see build()
 IS_WINDOWS = os.name == "nt"
 EXE = "harknn.exe" if IS_WINDOWS else "harknn"
 
@@ -59,6 +60,9 @@ class Config:
     specialized: int = 1
     use_sqrt: int = 1
     version: str = "original"
+    # profiled with the whole run repeated R times in one process (scripts/repeat_main.c);
+    # kept in separate "_rep" folders. R itself is chosen by profile_intel.py.
+    repeat: bool = False
 
     @property
     def type(self):
@@ -80,6 +84,8 @@ class Config:
             name += f"_{self.version}"
         if self.opt != "-O2":
             name += f"_{self.opt_tag}"
+        if self.repeat:
+            name += "_rep"
         return name
 
     @property
@@ -152,14 +158,18 @@ def run_to_file(cmd, path, cwd=None, env=None):
 #     exe.parent.mkdir(parents=True, exist_ok=True)
 #     run(["gcc", *flags, *cfg.defs(), *SRCS, "-o", exe, "-lm"], cwd=SRC)
 
-def build(cfg, exe, flags):
-    """Compile all sources into exe with the given extra flags."""
+def build(cfg, exe, flags, repeat=1):
+    """Compile all sources into exe with the given extra flags.
+    repeat > 1: profiling only; scripts/repeat_main.c runs the unchanged program that many
+    times in one process (main() in main.c is renamed knn_main)."""
     exe.parent.mkdir(parents=True, exist_ok=True)
     # -no-pie disables ASLR relocation so binary instrumentation engines don't lose addresses
     # -Wl,--export-all-symbols forces function/loop symbol visibility in the PE binary header
     windows_flags = ["-no-pie", "-Wl,--export-all-symbols"] if IS_WINDOWS else []
+    driver = ["-Dmain=knn_main", f"-DKNN_REPEAT={repeat}", REPEAT_MAIN] if repeat > 1 else []
     # -fopenmp: the current main.c/knn.c use OpenMP (no effect on the original code)
-    run(["gcc", *flags, "-fopenmp", *windows_flags, *cfg.defs(), *SRCS, "-o", exe, "-lm"], cwd=cfg.src)
+    run(["gcc", *flags, "-fopenmp", *windows_flags, *cfg.defs(), *SRCS, *driver, "-o", exe, "-lm"],
+        cwd=cfg.src)
 
 
 def clean(folder, patterns):
