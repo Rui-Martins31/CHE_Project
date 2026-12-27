@@ -1,8 +1,9 @@
 # Low-precision floating-point formats: requirements
 
-New assignment from the professors (December 2026), replacing part of the original project plan from checkpoint 2 onwards (checkpoint 1 is not affected).
+New assignment from the professors (December 2026), replacing the original checkpoints 2 and 3 of the project statement (checkpoint 1 is not affected).
 This document records what was asked, what it means for the project and what is still to be confirmed.
-The task checklist is in [TASK.md](../TASK.md#low-precision-floating-point-formats).
+The task checklist is in [TASK.md](../TASK.md#checkpoints-2-and-3-low-precision-floating-point-formats).
+The candidate libraries are compared in [low-precision-libraries.md](low-precision-libraries.md).
 
 ## Summary
 
@@ -43,11 +44,13 @@ References for the formats: [FP16](https://en.wikipedia.org/wiki/Half-precision_
   For the low-precision versions we report:
   - the accuracy against the true labels (already printed by the program, `ACCURACY=1`);
   - the agreement with the double version (share of test instances given the same class).
-- **Normalized features lie in [0, 1].**
+- **Normalized training features lie in [0, 1]; a few test values fall outside.**
+  The test data is normalized with the training minimum and maximum, so it ranges from -0.07 to 1.36 in WISDM (74 values) and from -0.48 to 1.50 in PAMAP2 (69 values).
   With few mantissa bits the features collapse into a handful of values (FP4 keeps only 0, 0.5 and 1 in that range), so a large accuracy loss is expected for FP8 and FP4.
   That is a valid result and must be reported.
-- **The distance sum can overflow the format.**
-  The squared Euclidean distance sums 43 (WISDM) or 90 (PAMAP2) terms of up to 1 each, which exceeds FP4's maximum (6) and approaches FP8 E4M3's (448).
+- **The distance sum can stagnate in the format.**
+  The squared Euclidean distance sums 43 (WISDM) or 90 (PAMAP2) small terms. In FP8 and FP4 the sum stops growing when the next term is less than half the spacing at that size, so many training points can end up with the same distance.
+  Overflow is not a problem with the current normalization (the largest pure E4M3 distance is 16, against a maximum of 448), but it can be if the features are rescaled.
   The precision of each step must therefore be stated explicitly:
 
   | Step | Options |
@@ -72,7 +75,7 @@ References for the formats: [FP16](https://en.wikipedia.org/wiki/Half-precision_
 | 1.1 Profiling | Not affected; its hotspot (distance loop in `get_*_NN`) is the code to convert |
 | 1.2 Code versions × gcc flags | Not affected (double and float only) |
 | 1.3 CPU optimizations | Not affected (double and float only); the CPU evaluation of the formats is part of the checkpoint 2 work |
-| 2 and 3 ARM + FPGA | To be confirmed: the request still asks for one format on the FPGA (LP-7), possibly reduced to a Vitis HLS evaluation (resources, latency, clock) of the distance kernel without the full ARM + FPGA system |
+| 2 and 3 ARM + FPGA | Replaced by the low-precision tasks. The FPGA is still used for one format (LP-7); we assume a Vitis HLS evaluation (resources, latency, clock) of the distance kernel is enough, without the full ARM + FPGA system (question 1 below) |
 
 ## Metrics per format, scenario and K
 
@@ -84,7 +87,9 @@ References for the formats: [FP16](https://en.wikipedia.org/wiki/Half-precision_
 
 ## Open questions for the professors
 
-1. Which parts of checkpoints 2 and 3 does this replace? Is a Vitis HLS evaluation of the distance kernel (resources, latency, clock) enough for LP-7, or is the full ARM + FPGA system still expected?
+On hold: the meeting has not happened yet (2026-12-27).
+
+1. Is a Vitis HLS evaluation of the distance kernel (resources, latency, clock) enough for LP-7, or is the full ARM + FPGA system still expected?
 2. Is mixed precision (low-precision storage, wider accumulator) acceptable, or must every operation be in the target format?
 3. Which FP8 variant: E4M3, E5M2, or both?
 4. If FP4 (or FP8) loses most of the accuracy, is it acceptable to rescale or re-center the features to make better use of the format?

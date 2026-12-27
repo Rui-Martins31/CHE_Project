@@ -1,8 +1,8 @@
 # CHE Project: HAR-kNN
 
 Course project for **Efficient Heterogeneous Computing (M.EIC033)** at FEUP, 2026/27.
-The goal is to accelerate the `knn_classifyinstance` function ([knn/src/knn.c](knn/src/knn.c)) on a multicore CPU (OpenMP) and on an ARM + FPGA SoC (Vitis HLS), while keeping the classification results exact.
-From checkpoint 2 onwards it also evaluates low-precision floating-point versions (FP16, BF16, FP8, FP4) for accuracy, CPU performance and FPGA cost; see [docs/low-precision-requirements.md](docs/low-precision-requirements.md).
+The goal is to accelerate the `knn_classifyinstance` function ([knn/src/knn.c](knn/src/knn.c)) on a multicore CPU (OpenMP), while keeping the classification results exact.
+Checkpoints 2 and 3 evaluate low-precision floating-point versions (FP16, BF16, FP8, FP4) for accuracy, CPU performance and FPGA cost (Vitis HLS); see [docs/low-precision-requirements.md](docs/low-precision-requirements.md).
 
 ## Repository layout
 
@@ -11,7 +11,7 @@ From checkpoint 2 onwards it also evaluates low-precision floating-point version
 ├── data/                 # datasets (NOT in git, see below)
 │   ├── wisdm/
 │   └── pamap2/
-├── docs/                 # project statement and slides (PDF)
+├── docs/                 # project statement and slides (PDF), low-precision requirements and library survey
 ├── knn/                  # kNN C implementation
 │   ├── Makefile
 │   ├── src/

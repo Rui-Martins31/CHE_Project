@@ -92,64 +92,51 @@ Use both scenarios: WISDM and PAMAP2 (K = 3, 5, 20; float and double).
   - The 2 exceptions (PAMAP2 K = 3 and 20, double: `simd` slightly more efficient) are within the energy measurement noise: these runs last 25-100 ms and the RAPL counters refresh about every 8 ms.
   - PAMAP2 double is about 4× slower than float (about 10 k vs 40 k inf/s): its training set (6186 × 90 × 8 B = 4.5 MB) no longer fits the P-core L2 (3 MB), the float one (2.2 MB) does. Confirm with the roofline.
 
-## Change of objectives: low-precision floating-point formats (checkpoint 2 onwards)
+## Checkpoints 2 and 3: low-precision floating-point formats
 
-New request from the professors (December 2026). It changes the objectives from checkpoint 2 onwards; checkpoint 1 (1.1, 1.2, 1.3) is not affected.
+New request from the professors (December 2026). These tasks **replace** the original checkpoints 2 and 3 of the statement (ARM + FPGA SoC, WISDM, K = 3, float); checkpoint 1 (1.1, 1.2, 1.3) is not affected.
 Details, design decisions and open questions in [docs/low-precision-requirements.md](docs/low-precision-requirements.md).
 Formats: FP16, BF16, FP8 (E4M3 and/or E5M2), FP4 (E2M1). Scenarios: WISDM and PAMAP2, K = 3, 5, 20.
+The split below (checkpoint 2 = CPU, checkpoint 3 = FPGA) is our own.
 
-### Requirements and design
+### 2.1 Requirements and design
 
 - [x] Record the request and derive the requirements ([docs/low-precision-requirements.md](docs/low-precision-requirements.md))
-- [ ] Meet the professors and answer the open questions (which parts of checkpoints 2 and 3 change, mixed precision, FP8 variant, rescaling, emulation)
-- [ ] Decide the precision of each step: storage, difference/square, accumulation, selection
+- [ ] (On standby) Decide the precision of each step: storage, difference/square, accumulation, selection. Includes which version to build first, pure or mixed, or both; the implementation (2.3) waits for this
 - [ ] Decide rounding mode and overflow behaviour
+- [ ] (On hold) Meet the professors and answer the [open questions](docs/low-precision-requirements.md#open-questions-for-the-professors)
 
-### Libraries
+### 2.2 Libraries
 
-- [ ] Survey C/C++ libraries for FP16, BF16, FP8 and FP4 (operations needed: conversion, subtraction, multiplication, addition, comparison)
-- [ ] Choose and justify the library (or own implementation) for each format
+- [x] Survey C/C++ libraries for FP16, BF16, FP8 and FP4 (operations needed: conversion, subtraction, multiplication, addition, comparison) ([docs/low-precision-libraries.md](docs/low-precision-libraries.md))
+- [x] Choose and justify the library (or own implementation) for each format ([docs/low-precision-libraries.md](docs/low-precision-libraries.md#recommendation), decided 2026-12-27): GCC `_Float16` for FP16, Eigen for BF16, ml_dtypes with lookup tables for FP8 and FP4
 
-### Implementation
+### 2.3 Implementation
 
 - [ ] Add the formats as code variants (`DT` values, separate storage and accumulator types)
 - [ ] Convert the training and test data to each format
 - [ ] Compute the distances in each format
 - [ ] Check that double and float are still exact
 
-### Evaluation on the CPU
+### 2.4 Evaluation on the CPU
 
 - [ ] Accuracy and agreement with double for each format, scenario and K
 - [ ] Memory footprint of the training set for each format
 - [ ] Execution time, power and energy for each format
 
-### Evaluation on the FPGA
+### 3.1 Evaluation on the FPGA
 
+- [ ] Find out the hardware and tools: which FPGA board, and which Vitis HLS version (Rui; nothing else in 3.1 can start without it)
 - [ ] Choose at least one format for the FPGA and justify it (accuracy vs. hardware cost)
 - [ ] Report its FPGA resources, maximum clock frequency and latency
 
-## Checkpoint 2: ARM + FPGA SoC (baseline)
+### Optional, if there is time at the end
 
-Scenario: WISDM, K = 3, float (to be revised with the low-precision request above).
-
-### 2.1 Offload to the FPGA
-
-- [ ] Analyze alternatives to offload computations to the FPGA
-- [ ] Characterize and optimize the selected code with Vitis HLS
-- [ ] 2.1.1 Report FPGA resources used, maximum clock frequency, and latency (clock cycles)
-- [ ] 2.1.2 Report execution times: SW only (ARM CPU) and HW/SW (ARM CPU + FPGA)
-
-### 2.2 Evaluate the system
-
-- [ ] Overall speedup: CPU + accelerator vs. CPU only
-
-## Checkpoint 3: FPGA optimizations
-
-Scenario: WISDM, K = 3, float.
-
-- [ ] 3.1 Report the selected versions to evaluate
-- [ ] 3.2 Analyze the optimizations and discuss possible extensions
-- [ ] 3.3 Compare the SW version on the CPU with the HW/SW version (CPU + FPGA)
+- [ ] Compare the design alternatives of the low-precision versions:
+  - pure (every operation in the format) against mixed (features stored in the format, wider accumulator);
+  - FP8 E4M3 against E5M2;
+  - features rescaled to the range of the format, mainly for FP4.
+  - Why it is worth doing: in a throwaway prototype (2026-12-27, not in the repository, saturating arithmetic), K = 3 accuracy for PAMAP2 was 9.8% with pure FP4, 70.5% with mixed FP4 and 76.1% with mixed FP4 rescaled to [-6, 6], against 76.6% in float. To be measured again with the real implementation before quoting.
 
 ## Final deliverables
 

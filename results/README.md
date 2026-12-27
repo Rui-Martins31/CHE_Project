@@ -198,7 +198,7 @@ The AI follows from the code: per feature it loads two values (8 B in float, 16 
 
 ### Candidates
 
-Shares of the kNN time (VTune, I/O excluded); the FPGA scenario of checkpoints 2 and 3 is WISDM, k = 3, float.
+Shares of the kNN time (VTune, I/O excluded); "FPGA scenario" below is the one of the original checkpoints 2 and 3 (WISDM, k = 3, float), since replaced by the [low-precision tasks](../TASK.md#checkpoints-2-and-3-low-precision-floating-point-formats).
 
 | Region | Share | Suitability for an FPGA |
 |---|---|---|
@@ -224,7 +224,7 @@ Justification:
 - **On the CPU this region is limited by scalar compute** (roofline above), the kind of limit that an FPGA removes with many parallel subtract/multiply/add units: for example one unit per feature and an adder tree, pipelined to accept one training point per clock cycle.
 - **The selection is cheap in hardware for k = 3** (3 compare-and-shift stages) but costly as a separate pass on the CPU for larger k.
 
-Points to watch in checkpoint 2:
+Points to watch in the FPGA evaluation:
 
 - An adder tree changes the order of the floating-point additions, as vectorisation does, so results must be checked against the reference classifications (`key-*.dat`); ties between equal distances must keep the original order (lowest index first).
 - The square root is not needed to rank neighbours (`USE_SQRT=0`), which saves a costly operator in hardware.
@@ -436,7 +436,9 @@ In this data set the reordering never changes a classification.
 
 `-march=native` only helps together with `-O3` or `-Ofast`, and it is in the best version everywhere.
 With `-Os`, `-O2` and `-O3 -fno-tree-vectorize` it makes the program much slower: the median speedup falls to 0.45–0.79.
-The cause has not been found yet. These are the flag sets in which the main loops are not vectorised, so the AVX code generated for the scalar parts is a suspect. It should be looked at with VTune.
+These are the flag sets in which the main loops are not vectorised.
+Most of the cause was found in checkpoint 1.3 for `-O2`: `-mfma` alone reproduces the slowdown, because gcc turns `distance += diff*diff` into a chain of dependent scalar FMAs, whose latency is higher than that of an addition.
+`-ffp-contract=off` recovers only part of the loss, and the rest was not investigated (numbers in [TASK.md](../TASK.md#13-improve-cpu-performance)).
 
 `-flto` alone changes little at `-O1`, `-O3` and `-Ofast`.
 It makes `-Os` less slow: from 0.65–0.89× to 0.85–1.01×.
