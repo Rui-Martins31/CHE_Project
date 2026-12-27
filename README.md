@@ -83,6 +83,17 @@ make run SCENARIO=wisdm K=5 DT=2   # K = 3/5/7/20, DT: 1 = double, 2 = float
 ```
 
 Other variables you can override: `READ`, `SPECIALIZED`, `USE_SQRT`, `OPT` (e.g. `OPT=-O3`), and `DATA_DIR` (to use datasets stored elsewhere).
+
+Low-precision versions (checkpoint 2) are `DT=3` (FP16), `4` (BF16), `5` (FP8 E4M3), `6` (FP8 E5M2) and `7` (FP4 E2M1), with `LP_KERNEL=1` (pure, all arithmetic in the format) or `2` (mixed, arithmetic in float).
+They need `g++` and two header-only libraries, downloaded once:
+
+```sh
+python scripts/get_lowprec_libs.py      # from the repository root
+cd knn
+make comp SCENARIO=wisdm K=3 DT=5 LP_KERNEL=2 KNN_OMP_THREADS=0 OPT="-Ofast -march=native -flto"
+./bin/harknn
+```
+
 Makefile targets: `clean`, `cleanall`, `comp`, `run`, `comprofiling`, `runprofiling`.
 
 ## Python scripts

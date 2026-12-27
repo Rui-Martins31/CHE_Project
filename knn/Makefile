@@ -29,8 +29,11 @@ DATA_DIR ?= $(CURDIR)/../data
 #variable can be overridden: wisdm or papmap2
 SCENARIO ?= wisdm
 K ?= 3
-# 2: float; 1: double
+# 1: double; 2: float; low precision: 3: FP16; 4: BF16; 5: FP8 E4M3; 6: FP8 E5M2; 7: FP4 E2M1
+# (3 to 7 need the libraries downloaded by scripts/get_lowprec_libs.py)
 DT ?= 1
+# only for DT = 3 to 7. 1: pure, all arithmetic in the format; 2: mixed, features in the format and arithmetic in float
+LP_KERNEL ?= 1
 SPECIALIZED ?= 1
 USE_SQRT ?= 1
 # 1: sqrtf when DT=2 (float); 0: always sqrt (double)
@@ -111,6 +114,7 @@ CFLAGS = $(OPT) \
 	-Wall -Wextra -std=gnu99 \
 	-D K=$(K) \
 	-D DT=$(DT) \
+	-D LP_KERNEL=$(LP_KERNEL) \
 	-D SPECIALIZED=$(SPECIALIZED) \
 	-D MATH_TYPE=$(MATH_TYPE) \
 	-D DIST_METHOD=1 \
@@ -124,6 +128,23 @@ CFLAGS = $(OPT) \
 	-D TEST_PATH=\"$(TEST_PATH)\"
 
 LDFLAGS = -lm -fopenmp
+
+# Low-precision kernels: one C++ file, compiled to an object next to the program.
+# Whatever OPT says, it is built without -ffast-math, FMA contraction and excess precision,
+# so that every operation is rounded to the format and the classes do not depend on OPT.
+ifneq ($(filter 3 4 5 6 7,$(DT)),)
+LP_OBJ = $(TARGET).lowprec.o
+# -mno-daz-ftz: linking with -Ofast would make the program treat subnormals as zero
+LDFLAGS += -lstdc++ $(LP_SAFE) -mno-daz-ftz
+endif
+# MinGW-w64: the stack is only 16-byte aligned, so AVX registers must be saved with unaligned moves
+ifeq ($(OS),Windows_NT)
+LP_SAFE = -Wa,-muse-unaligned-vector-move
+endif
+CXXFLAGS = $(filter-out -std=gnu99,$(CFLAGS)) -std=gnu++17 \
+	-fno-fast-math -ffp-contract=off -fexcess-precision=16 $(LP_SAFE) \
+	-isystem third_party/eigen -isystem third_party/ml_dtypes
+BUILD_LP = $(if $(LP_OBJ),g++ $(CXXFLAGS) $(1) -c src/lowprec.cpp -o $(LP_OBJ))
 
 PROFILING_FLAGS = -g -pg
 # MinGW-w64: with PIE/ASLR gprof reports an empty profile
@@ -139,9 +160,10 @@ SRCS = 	$(SRC_DIR)$(PATH_SEP)knn.c $(SRC_DIR)$(PATH_SEP)utils.c \
 #OBJS = $(SRCS:.c=.o)
 OBJS = $(patsubst $(SRC_DIR)$(PATH_SEP)%.c, $(OBJ_DIR)$(PATH_SEP)%.o, $(SRCS))
 
-.PHONY: all clean cleanall run comprofiling runprofiling
+.PHONY: all clean cleanall comp run comprofiling runprofiling
 
-all: $(TARGET)
+# "all" and "run" always rebuild: make cannot see that K, DT or another variable changed
+all: comp
 
 # bin/, build/ and run/ are not in git: create them when missing
 # ("| dir" = only needs the folder to exist, its timestamp is ignored).
@@ -150,7 +172,8 @@ $(BIN_DIR) $(OBJ_DIR):
 	mkdir $@
 
 $(TARGET): $(OBJS) | $(BIN_DIR)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+	$(call BUILD_LP)
+	$(CC) $(CFLAGS) -o $@ $^ $(LP_OBJ) $(LDFLAGS)
 
 $(OBJ_DIR)$(PATH_SEP)%.o: $(SRC_DIR)$(PATH_SEP)%.c | $(OBJ_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -159,16 +182,18 @@ clean:
 	$(RM) $(RMFLAG) $(OBJS)
 
 cleanall: clean
-	$(RM) $(RMFLAG) $(TARGET) $(BIN_DIR)$(PATH_SEP)gmon.out
+	$(RM) $(RMFLAG) $(TARGET) $(TARGET).lowprec.o $(BIN_DIR)$(PATH_SEP)gmon.out
 
 comp: | $(BIN_DIR)
-	$(CC) $(CFLAGS) $(SRCS) -o $(TARGET) $(LDFLAGS)
+	$(call BUILD_LP)
+	$(CC) $(CFLAGS) $(SRCS) $(LP_OBJ) -o $(TARGET) $(LDFLAGS)
 
-run: $(TARGET)
+run: comp
 	$(CURRENT_DIR)$(TARGET)
 	
 comprofiling: | $(BIN_DIR)
-	$(CC) $(CFLAGS) $(SRCS) -o $(TARGET) $(LDFLAGS) $(PROFILING_FLAGS)
+	$(call BUILD_LP,$(PROFILING_FLAGS))
+	$(CC) $(CFLAGS) $(SRCS) $(LP_OBJ) -o $(TARGET) $(LDFLAGS) $(PROFILING_FLAGS)
 
 runprofiling: comprofiling
 	$(if $(wildcard $(RUN_DIR)),,mkdir $(RUN_DIR))

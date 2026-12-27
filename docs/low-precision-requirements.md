@@ -46,11 +46,12 @@ References for the formats: [FP16](https://en.wikipedia.org/wiki/Half-precision_
   - the agreement with the double version (share of test instances given the same class).
 - **Normalized training features lie in [0, 1]; a few test values fall outside.**
   The test data is normalized with the training minimum and maximum, so it ranges from -0.07 to 1.36 in WISDM (74 values) and from -0.48 to 1.50 in PAMAP2 (69 values).
-  With few mantissa bits the features collapse into a handful of values (FP4 keeps only 0, 0.5 and 1 in that range), so a large accuracy loss is expected for FP8 and FP4.
+  With few mantissa bits the features collapse into a handful of values (in FP4 the training features are only 0, 0.5 or 1), so a large accuracy loss is expected for FP8 and FP4.
   That is a valid result and must be reported.
 - **The distance sum can stagnate in the format.**
   The squared Euclidean distance sums 43 (WISDM) or 90 (PAMAP2) small terms. In FP8 and FP4 the sum stops growing when the next term is less than half the spacing at that size, so many training points can end up with the same distance.
-  Overflow is not a problem with the current normalization (the largest pure E4M3 distance is 16, against a maximum of 448), but it can be if the features are rescaled.
+  Overflow is not a problem in the 16-bit and 8-bit formats with the current normalization (the largest pure E4M3 distance is 16, against a maximum of 448), but it can be if the features are rescaled.
+  In pure FP4 the sum does reach the maximum: it saturates at 6 in 2 of the 23.4 million WISDM distances and 5246 of the 6.2 million PAMAP2 ones (3 test instances in total). No class changes, because those points are far from being the nearest.
   The precision of each step must therefore be stated explicitly:
 
   | Step | Options |
@@ -67,6 +68,41 @@ References for the formats: [FP16](https://en.wikipedia.org/wiki/Half-precision_
 - **The CPU has no native FP16/BF16/FP8/FP4 arithmetic** (Intel Core Ultra 7 265H: only fast FP16/BF16 conversion through F16C and AVX-NE-CONVERT).
   Arithmetic is emulated, so the low-precision versions may well be slower than float on this CPU; the gain to look for is the smaller memory footprint.
   This is exactly why the FPGA, where custom-width arithmetic is cheap, is the interesting target.
+
+## Design decisions
+
+Decided on 2026-12-27, before the implementation. The professors' answers (questions 2, 3 and 4 below) may still change which results the report puts first, but not the code: every option they may choose is built.
+
+**Both kernels are built, for every format.** "Pure" is the literal reading of the request ("the computation is done in that format"); "mixed" is what ML hardware does, and the only one expected to keep the accuracy of FP8 and FP4.
+Both FP8 variants are built, because they cost nothing extra: only the table contents change.
+
+| Step | Pure (`LP_KERNEL=1`) | Mixed (`LP_KERNEL=2`) |
+|---|---|---|
+| Reading the files, normalizing the test instance | float | float |
+| Storage of the training and test features | format | format |
+| `diff = test - train` | rounded to the format | float |
+| `sq = diff * diff` | rounded to the format | float |
+| `acc = acc + sq`, features in order 0 .. d-1, starting at 0 | rounded to the format | float |
+| Comparison and k-nearest selection | value in the format | float |
+
+- **Rounding:** to nearest, ties to even, with subnormals, in every conversion and operation. It is the IEEE 754 default and the mode the OCP MX specification requires for FP4.
+  Each operation is rounded on its own, with no fused multiply-add in either kernel (`-ffp-contract=off`), so the result does not depend on the compiler flags.
+- **Overflow:** the behaviour of each library type is kept (infinity in FP16, BF16 and E5M2, NaN in E4M3, 6 in E2M1). An infinite or NaN distance counts as farther than every finite one, but it can still be chosen when there are fewer than K finite ones, so K neighbours always vote.
+  With the current normalization only pure FP4 reaches its maximum: see [above](#what-this-means-for-the-knn). The FPGA version must saturate too, to give the same distances.
+- **Ties:** the training point with the lowest index wins, as in the original code. This matters here, because low-precision distances are often equal.
+- **Square root:** never computed (`USE_SQRT` is ignored). It does not change the order of the distances.
+- **Vote:** unchanged, `plurality_voting_3` for K = 3 and `plurality_voting` otherwise.
+- **FP4 storage:** two values per byte. One value per byte would use as much memory as FP8 and hide the only advantage of the format.
+- **Features are not rescaled.** Rescaling stays an optional experiment (question 4).
+
+| `DT` | Format | Type |
+|---|---|---|
+| 1, 2 | double, float | unchanged, exact |
+| 3 | FP16 | `_Float16` |
+| 4 | BF16 | `Eigen::bfloat16` |
+| 5 | FP8 E4M3 | `ml_dtypes::float8_e4m3fn` |
+| 6 | FP8 E5M2 | `ml_dtypes::float8_e5m2` |
+| 7 | FP4 E2M1 | `ml_dtypes::float4_e2m1fn` |
 
 ## Relation to the existing checkpoints
 

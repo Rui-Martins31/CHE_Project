@@ -218,7 +218,8 @@ int main() {
 	#endif
 	
 	// prepare the training set (knowledge base) for the kNN version built: a
-	// transposed copy when KNN_SIMD == 1, nothing otherwise
+	// transposed copy when KNN_SIMD == 1, a copy in the low-precision format when
+	// DT >= 3, nothing otherwise
 	knn_init_training(known_points, num_known_points);
 
     printf("Executing kNN...\n");
@@ -334,7 +335,11 @@ int main() {
       printf("kNN: data type used = float\n");
     #elif DT == 1
       printf("kNN: data type used = double\n");
+	#else
+      const char *formats[] = {"FP16", "BF16", "FP8 E4M3", "FP8 E5M2", "FP4 E2M1"};
+      printf("kNN: data type used = %s, %s kernel\n", formats[DT - 3], LP_KERNEL == 1 ? "pure" : "mixed");
 	#endif
+    printf("kNN: size of the training features = %u bytes\n", (unsigned) knn_training_bytes());
 	
     printf("kNN: number of classified instances = %d\n", num_new_points);
 

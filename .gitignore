@@ -4,6 +4,9 @@ PROJECT_SUMMARY.md
 # Datasets
 data/**/*.dat
 
+# Libraries of the low-precision versions (scripts/get_lowprec_libs.py)
+knn/third_party/
+
 # Build outputs
 knn/bin/*
 knn/build/*

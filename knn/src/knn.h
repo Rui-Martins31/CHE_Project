@@ -13,6 +13,8 @@
 #ifndef KNN_H
 #define KNN_H
 
+#include <stddef.h>
+
 #include "params.h"
 #include "types.h"
 
@@ -40,8 +42,16 @@
 #define KNN_BLOCK 256 // training points whose distances are computed together
 #endif
 
-// Prepare the training set (the transposed copy when KNN_SIMD == 1). Call once, before classifying.
+#if LOWPREC && KNN_BATCH > 1
+#error "the batching experiment is not implemented for the low-precision formats"
+#endif
+
+// Prepare the training set (the transposed copy when KNN_SIMD == 1, the converted copy when
+// DT >= 3). Call once, before classifying.
 void knn_init_training(Point *known_points, int num_points);
+
+// Size of the training features that the distance loop reads, without the labels.
+size_t knn_training_bytes(void);
 
 #if SPECIALIZED == 1 && K == 3
 void copy_3_nearest(BestPoint *dist_points, BestPoint *best_points);

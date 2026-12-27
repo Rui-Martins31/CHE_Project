@@ -30,7 +30,7 @@ int read_data_points(char *file_name, int num_features, int num_points, Point *p
 		for (int j = 0; j < num_features; j++) {
 			#if DT == 1
 			success = fscanf (input_fp, "%lf", &(points[i].features[j]));
-			#elif DT == 2
+			#else // float, also for the low-precision formats
 			success = fscanf (input_fp, "%f", &(points[i].features[j]));
 			#endif
 		}

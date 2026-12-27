@@ -68,7 +68,11 @@
 #endif
 
 #ifndef DT
-#define DT 1 // 1: double; 2: float; 3: not used for now
+#define DT 1 // 1: double; 2: float; 3: FP16; 4: BF16; 5: FP8 E4M3; 6: FP8 E5M2; 7: FP4 E2M1
+#endif
+
+#ifndef LP_KERNEL
+#define LP_KERNEL 1 // DT >= 3 only. 1: pure (all arithmetic in the format); 2: mixed (features in the format, arithmetic in float)
 #endif
 
 #if DT == 1	//double
@@ -79,6 +83,30 @@
 	#define DATA_TYPE float
 	#define MAX_FP_VAL FLT_MAX
 	#define MIN_FP_VAL -FLT_MAX
+#elif DT >= 3 && DT <= 7 // low precision: the data is read and normalized in float, then converted (lowprec.cpp)
+	#define DATA_TYPE float
+	#define MAX_FP_VAL FLT_MAX
+	#define MIN_FP_VAL -FLT_MAX
+#endif
+
+// Type of the distances that the neighbour selection compares
+#if DT <= 2
+	#define LOWPREC 0
+	#define DIST_TYPE DATA_TYPE
+	#define MAX_DIST MAX_FP_VAL
+#else
+	#define LOWPREC 1
+	// bit pattern of the distance: same order as the values, infinity and NaN last (see lowprec.cpp)
+	#if LP_KERNEL == 2 // float
+		#define DIST_TYPE uint32_t
+		#define MAX_DIST UINT32_MAX
+	#elif DT <= 4 // 16-bit formats
+		#define DIST_TYPE uint16_t
+		#define MAX_DIST UINT16_MAX
+	#else // 8-bit and 4-bit formats
+		#define DIST_TYPE uint8_t
+		#define MAX_DIST UINT8_MAX
+	#endif
 #endif
 
 #if NUM_CLASSES > 128

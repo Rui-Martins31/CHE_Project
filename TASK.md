@@ -102,8 +102,8 @@ The split below (checkpoint 2 = CPU, checkpoint 3 = FPGA) is our own.
 ### 2.1 Requirements and design
 
 - [x] Record the request and derive the requirements ([docs/low-precision-requirements.md](docs/low-precision-requirements.md))
-- [ ] (On standby) Decide the precision of each step: storage, difference/square, accumulation, selection. Includes which version to build first, pure or mixed, or both; the implementation (2.3) waits for this
-- [ ] Decide rounding mode and overflow behaviour
+- [x] Decide the precision of each step: storage, difference/square, accumulation, selection. Both kernels are built, pure and mixed ([design decisions](docs/low-precision-requirements.md#design-decisions), 2026-12-27; to be confirmed with the professors, but every option they may choose is already there)
+- [x] Decide rounding mode and overflow behaviour (nearest, ties to even; each library type's own overflow; same document)
 - [ ] (On hold) Meet the professors and answer the [open questions](docs/low-precision-requirements.md#open-questions-for-the-professors)
 
 ### 2.2 Libraries
@@ -113,16 +113,18 @@ The split below (checkpoint 2 = CPU, checkpoint 3 = FPGA) is our own.
 
 ### 2.3 Implementation
 
-- [ ] Add the formats as code variants (`DT` values, separate storage and accumulator types)
-- [ ] Convert the training and test data to each format
-- [ ] Compute the distances in each format
-- [ ] Check that double and float are still exact
+- [x] Add the formats as code variants: `DT` = 3 to 7, `LP_KERNEL` = 1 (pure) or 2 (mixed) ([knn/src/lowprec.cpp](knn/src/lowprec.cpp), [README.md](README.md#building-and-running))
+- [x] Convert the training and test data to each format
+- [x] Compute the distances in each format, checked against the libraries and an independent Python implementation (`python scripts/lowprec_eval.py --check`: 280 of 280 passed)
+- [x] Check that double and float are still exact (`scripts/verify.py`: 12 of 12 in each of 4 builds)
 
 ### 2.4 Evaluation on the CPU
 
-- [ ] Accuracy and agreement with double for each format, scenario and K
-- [ ] Memory footprint of the training set for each format
-- [ ] Execution time, power and energy for each format
+Results in [results/README.md](results/README.md#low-precision-formats-checkpoints-23-and-24), measured by [scripts/lowprec_eval.py](scripts/lowprec_eval.py).
+
+- [x] Accuracy and agreement with double for each format, scenario and K
+- [x] Memory footprint of the training set for each format
+- [x] Execution time, power and energy for each format
 
 ### 3.1 Evaluation on the FPGA
 
@@ -132,11 +134,9 @@ The split below (checkpoint 2 = CPU, checkpoint 3 = FPGA) is our own.
 
 ### Optional, if there is time at the end
 
-- [ ] Compare the design alternatives of the low-precision versions:
-  - pure (every operation in the format) against mixed (features stored in the format, wider accumulator);
-  - FP8 E4M3 against E5M2;
-  - features rescaled to the range of the format, mainly for FP4.
-  - Why it is worth doing: in a throwaway prototype (2026-12-27, not in the repository, saturating arithmetic), K = 3 accuracy for PAMAP2 was 9.8% with pure FP4, 70.5% with mixed FP4 and 76.1% with mixed FP4 rescaled to [-6, 6], against 76.6% in float. To be measured again with the real implementation before quoting.
+- [x] Compare pure against mixed, and FP8 E4M3 against E5M2 (done as part of 2.4)
+- [ ] Features rescaled to the range of the format, mainly for FP4.
+  - Why it is worth doing: in a throwaway prototype (2026-12-27, not in the repository, saturating arithmetic), K = 3 accuracy for PAMAP2 was 9.8% with pure FP4, 70.5% with mixed FP4 and 76.1% with mixed FP4 rescaled to [-6, 6], against 76.6% in float. The real implementation confirms the first two (9.82% and 70.54%); the rescaled one is still to be measured.
 
 ## Final deliverables
 
@@ -149,7 +149,7 @@ The split below (checkpoint 2 = CPU, checkpoint 3 = FPGA) is our own.
     - `VERIFY=1` did not compile: `main.c` passed `new_known_points` (does not exist) to `verify_results`. Typo for `new_points`, fixed.
     - `main.c` included `key-READ4-k*.dat`, but the datasets only ship `key-READ1-k*.dat`. Changed the includes to `key-READ1`.
     - `VERIFY` only works with `STREAMING=0`: with `STREAMING=1` the inferred class is never stored in the point, so the check would compare the true labels with the key. This is the original design (see the comment in the classification loop). The Makefile now has `VERIFY ?= 0` and `STREAMING ?= 1`, so `make VERIFY=1 STREAMING=0` works.
-    - The shipped keys do not match the original code (READ = 4, `-O2`, float and double alike): WISDM K = 3/5/20 differ in 25/8/12 instances; PAMAP2 K = 3 and K = 20 match. PAMAP2 `key-READ1-k5.dat` has 1050 values for 1008 test instances, so it belongs to another data set. With READ = 1 the original also differs (WISDM 26/9/14). Exactness is therefore checked against the original program's own output ([scripts/verify.py](scripts/verify.py), reference commit 28c8116 at `-O2`); the key comparison is reported for information only.
+    - The shipped keys do not match the original code (READ = 4, `-O2`, float and double alike): WISDM K = 3/5/20 differ in 25/8/12 instances; PAMAP2 K = 3 and K = 20 match. PAMAP2 `key-READ1-k5.dat` has 1050 values for 1008 test instances, so it belongs to another data set; it also has an empty entry (`,,`), so `VERIFY=1` does not compile for PAMAP2 K = 5. With READ = 1 the original also differs (WISDM 26/9/14). Exactness is therefore checked against the original program's own output ([scripts/verify.py](scripts/verify.py), reference commit 28c8116 at `-O2`); the key comparison is reported for information only.
     - Result (2026-12-12): the fused top-k + OpenMP + batching version is exact in all 12 configurations at `-O2` and at `-Ofast -march=native -flto`, with 16 threads and with 3 threads and batch 1.
   - [ ] OpenMP in the streaming scenario (checkpoint 1.3, 2026-12-12):
     - `main.c` is back to the original one-instance-at-a-time loop by default. Batching is kept only as an experiment (`KNN_BATCH > 1`, Makefile default now 1 instead of 256).
@@ -166,5 +166,17 @@ The split below (checkpoint 2 = CPU, checkpoint 3 = FPGA) is our own.
     - SIMD + per-instance threads is still slower than serial (best 0.16 s WISDM, 0.065 s PAMAP2 at `-Ofast`).
     - Sweep of the 12 configurations × 3 flag sets (1 thread, P-cores, all exact; `results/openmp_streaming.csv`, notes "Sweep 12 configs"): fastest everywhere is `blocked` (`KNN_SIMD=0 KNN_OMP_THREADS=0`) at `-Ofast -march=native -flto`, 1.03-8.5× faster than the original at the same flags (gain grows with K: K = 20 float WISDM 0.520 → 0.061 s). The fastest version that is exact by construction is `simd` at `-O2 -march=native`: 3.6-11.2× over the original at those flags, about 1.7× slower than `-Ofast`. Odd: at `-O2`, adding `-march=native` makes the original and `blocked` 1.5-2× slower (WISDM K = 3 float 0.279 → 0.489 s); check against checkpoint 1.2 and explain in the report.
     - Tried and dropped (scratch experiment, not in the code): `omp simd` on the loop over points with the original loop order (outer-loop vectorisation): 3-5× slower than the interchanged loop. Block sizes 16/32/64/128/256: larger is better, 16 is about 2× slower than 256.
+  - [ ] Low-precision versions (checkpoint 2.3, 2026-12-27). Changes to the code; with `DT` = 1 or 2 the arithmetic is the same as before:
+    - New file `lowprec.cpp` (C++, only compiled for `DT` >= 3) with the kernels, and `lowprec.h`. `distances_block` in `knn.c` calls it.
+    - `params.h`: `DT` = 3 to 7 and `LP_KERNEL`. The files are read and normalized in float (`DATA_TYPE`), and the new `DIST_TYPE` is the type of the distances that the selection compares (equal to `DATA_TYPE` in double and float).
+    - The neighbour selection in `knn.c` uses `DIST_TYPE`. The kernels return the bit pattern of the distance, whose integer order is the order of the values.
+    - Fixed after a second review: the mixed kernels first returned float distances, and an infinite or NaN one was never selected. With fewer than K finite distances the empty places voted for class 0. The normalized data never overflows, so no result changed, but rescaled features could have triggered it. The same edit moved the running sum of mixed BF16 to a local array, which is probably why it became 7-15 % faster (a small separate test, data not kept, points to the array and not to the bit patterns).
+    - The square root is never computed for these formats, and the batching experiment (`KNN_BATCH > 1`) is not available for them.
+    - The program prints one more line, the size of the training features.
+    - `lowprec.cpp` always has `-fno-fast-math -ffp-contract=off -fexcess-precision=16` in the Makefile: otherwise GCC skips roundings and the classes would depend on the flags.
+    - Makefile: `make run` and `make all` now always rebuild. Before, changing only `K`, `DT` or `SCENARIO` ran the previous program (all the scripts already used `make comp`, so no result was affected). `comp` is now in `.PHONY`, so a file with that name does not stop the build.
+    - Two problems found in review and fixed in the Makefile for `DT` >= 3: linking with `-Ofast` makes the program treat subnormals as zero (`-mno-daz-ftz`), and MinGW may save AVX registers to a misaligned stack, which crashed at `-O0 -march=native` (`-Wa,-muse-unaligned-vector-move`).
+    - Tried and replaced: Eigen's own BF16 operations in the pure kernel were about 4× slower than rounding with integer operations (single unpinned runs); GCC does not vectorise `_Float16` on this CPU, so FP16 uses F16C instructions directly; reading the FP8 mixed table without gather was about 1.5× slower.
+  - [ ] Low-precision optimizations not evaluated but expected to matter: a vectorised pure FP8 kernel (the features only use 57 of the 256 E4M3 codes, so smaller tables could fit in vector registers), and FP8 mixed with 16-bit integer arithmetic instead of tables.
   - [ ] WISDM size: the statement's table says n = 4336, m = 1082, but the data and all results use n = 7383, m = 3163. Ask the professor.
 - [ ] Presentation and discussion

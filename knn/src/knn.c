@@ -14,11 +14,15 @@
 #include <omp.h>
 #include "knn.h"
 #include "params.h"
+#if LOWPREC
+#include "lowprec.h"
+#endif
 
 /*
 * Distance of the instance to a block of nb training points [i0, i0 + nb).
 * Same arithmetic, in the same order, as the original distance loop.
 *
+* DT >= 3: low-precision kernels in lowprec.cpp; KNN_SIMD and USE_SQRT are ignored.
 * KNN_SIMD == 0: one training point at a time, features in the inner loop.
 * KNN_SIMD == 1: features in the outer loop and training points in the inner
 *   loop, vectorized with "omp simd" over a transposed copy of the training set
@@ -44,14 +48,16 @@
 	#define FINISH(acc) ((void)0)
 #endif
 
-#if KNN_SIMD == 1
+#if KNN_SIMD == 1 && !LOWPREC
 // Rows padded to a multiple of 16 values so every block starts aligned.
 #define TRAIN_STRIDE ((NUM_KNOWN_POINTS + 15) / 16 * 16)
 static DATA_TYPE train_t[NUM_FEATURES][TRAIN_STRIDE] __attribute__((aligned(64)));
 #endif
 
 void knn_init_training(Point *known_points, int num_points) {
-	#if KNN_SIMD == 1
+	#if LOWPREC
+	lp_init_training(known_points, num_points);
+	#elif KNN_SIMD == 1
 	for (int i = 0; i < num_points; i++)
 		for (int j = 0; j < NUM_FEATURES; j++)
 			train_t[j][i] = known_points[i].features[j];
@@ -61,10 +67,25 @@ void knn_init_training(Point *known_points, int num_points) {
 	#endif
 }
 
-static inline void distances_block(const Point *new_point, const Point *known_points,
-	int i0, int nb, int num_features, DATA_TYPE *dist) {
+size_t knn_training_bytes(void) {
+	#if LOWPREC
+	return lp_training_bytes();
+	#elif KNN_SIMD == 1
+	return sizeof(train_t);
+	#else
+	return NUM_KNOWN_POINTS * sizeof(((Point *) 0)->features);
+	#endif
+}
 
-	#if KNN_SIMD == 1
+static inline void distances_block(const Point *new_point, const Point *known_points,
+	int i0, int nb, int num_features, DIST_TYPE *dist) {
+
+	#if LOWPREC
+	(void)new_point; // converted by lp_set_query
+	(void)known_points;
+	(void)num_features;
+	lp_distances_block(i0, nb, dist);
+	#elif KNN_SIMD == 1
 	(void)known_points;
 	#pragma omp simd
 	for (int b = 0; b < nb; b++)
@@ -184,12 +205,12 @@ void copy_3_nearest(BestPoint *dist_points, BestPoint *best_points) {
     best_points[2].distance = dist_points[2].distance;
 }
 
-static int nearer3(DATA_TYPE d_a, int i_a, DATA_TYPE d_b, int i_b) {
+static int nearer3(DIST_TYPE d_a, int i_a, DIST_TYPE d_b, int i_b) {
 	return d_a < d_b || (d_a == d_b && i_a < i_b);
 }
 
-static void insert3(DATA_TYPE distance, int index, CLASS_ID_TYPE cid,
-	DATA_TYPE *md1, DATA_TYPE *md2, DATA_TYPE *md3,
+static void insert3(DIST_TYPE distance, int index, CLASS_ID_TYPE cid,
+	DIST_TYPE *md1, DIST_TYPE *md2, DIST_TYPE *md3,
 	int *di1, int *di2, int *di3,
 	CLASS_ID_TYPE *c1, CLASS_ID_TYPE *c2, CLASS_ID_TYPE *c3) {
 	if (index < 0)
@@ -209,11 +230,15 @@ static void insert3(DATA_TYPE distance, int index, CLASS_ID_TYPE cid,
 void get_3_NN(Point *new_point, Point *known_points, int num_points,
 	BestPoint *best_points, int num_features) {
 
+	#if LOWPREC
+	lp_set_query(new_point);
+	#endif
+
 	// Running top-3 over blocks of training points. With KNN_OMP_THREADS the
 	// blocks are split across threads; each thread keeps its own 3. The merge
 	// uses (distance, index): strict <, then the smaller training index,
 	// matching select_3_nearest.
-	DATA_TYPE md1 = MAX_FP_VAL, md2 = MAX_FP_VAL, md3 = MAX_FP_VAL;
+	DIST_TYPE md1 = MAX_DIST, md2 = MAX_DIST, md3 = MAX_DIST;
 	int di1 = -1, di2 = -1, di3 = -1;
 	CLASS_ID_TYPE c1 = 0, c2 = 0, c3 = 0;
 
@@ -221,10 +246,10 @@ void get_3_NN(Point *new_point, Point *known_points, int num_points,
 	#pragma omp parallel
 	#endif
 	{
-		DATA_TYPE p1 = MAX_FP_VAL, p2 = MAX_FP_VAL, p3 = MAX_FP_VAL;
+		DIST_TYPE p1 = MAX_DIST, p2 = MAX_DIST, p3 = MAX_DIST;
 		int i1 = -1, i2 = -1, i3 = -1;
 		CLASS_ID_TYPE k1 = 0, k2 = 0, k3 = 0;
-		DATA_TYPE dist[KNN_BLOCK];
+		DIST_TYPE dist[KNN_BLOCK];
 
 		#if KNN_OMP_THREADS == 1
 		#pragma omp for nowait schedule(static)
@@ -234,7 +259,7 @@ void get_3_NN(Point *new_point, Point *known_points, int num_points,
 			distances_block(new_point, known_points, i0, nb, num_features, dist);
 
 			for (int b = 0; b < nb; b++) {
-				DATA_TYPE distance = dist[b];
+				DIST_TYPE distance = dist[b];
 				if (distance < p3) {
 					int i = i0 + b;
 					CLASS_ID_TYPE cid = known_points[i].classification_id;
@@ -270,6 +295,7 @@ void get_3_NN(Point *new_point, Point *known_points, int num_points,
 	best_points[2].classification_id = c3;
 }
 
+#if !LOWPREC
 /*
 * Classify nbatch points in one parallel pass over the training set.
 * Query features are contiguous per point. The training point is reused
@@ -372,6 +398,8 @@ void knn_classify_batch_3(Point *new_points, int nbatch, Point *known_points,
 	}
 }
 
+#endif
+
 /*
 * Classify a given Point (instance) with a code version specialized for k=3.
 * It returns the classified class ID.
@@ -442,8 +470,8 @@ void select_k_nearest(BestPoint *dist_points, int num_points, K_TYPE k) {
 * Main kNN function.
 * It calculates the distances and calculates the nearest k points.
 */
-static void merge_neighbor(DATA_TYPE distance, int index, CLASS_ID_TYPE cid, int k,
-	DATA_TYPE *best_d, int *best_i, CLASS_ID_TYPE *best_c) {
+static void merge_neighbor(DIST_TYPE distance, int index, CLASS_ID_TYPE cid, int k,
+	DIST_TYPE *best_d, int *best_i, CLASS_ID_TYPE *best_c) {
 	if (index < 0)
 		return;
 	if (!(distance < best_d[k - 1] || (distance == best_d[k - 1] && index < best_i[k - 1])))
@@ -464,13 +492,17 @@ static void merge_neighbor(DATA_TYPE distance, int index, CLASS_ID_TYPE cid, int
 void get_k_NN(Point *new_point, Point *known_points, int num_points,
 	BestPoint *best_points, K_TYPE k,  int num_features) {
 
+	#if LOWPREC
+	lp_set_query(new_point);
+	#endif
+
 	// Running top-k, split across threads on the training points.
 	// Merge key is (distance, index), matching select_k_nearest.
-	DATA_TYPE best_d[k];
+	DIST_TYPE best_d[k];
 	int best_i[k];
 	CLASS_ID_TYPE best_c[k];
 	for (int t = 0; t < k; t++) {
-		best_d[t] = MAX_FP_VAL;
+		best_d[t] = MAX_DIST;
 		best_i[t] = -1;
 		best_c[t] = 0;
 	}
@@ -479,15 +511,15 @@ void get_k_NN(Point *new_point, Point *known_points, int num_points,
 	#pragma omp parallel
 	#endif
 	{
-		DATA_TYPE pd[k];
+		DIST_TYPE pd[k];
 		int pi[k];
 		CLASS_ID_TYPE pc[k];
 		for (int t = 0; t < k; t++) {
-			pd[t] = MAX_FP_VAL;
+			pd[t] = MAX_DIST;
 			pi[t] = -1;
 			pc[t] = 0;
 		}
-		DATA_TYPE dist[KNN_BLOCK];
+		DIST_TYPE dist[KNN_BLOCK];
 
 		#if KNN_OMP_THREADS == 1
 		#pragma omp for nowait schedule(static)
@@ -497,7 +529,7 @@ void get_k_NN(Point *new_point, Point *known_points, int num_points,
 			distances_block(new_point, known_points, i0, nb, num_features, dist);
 
 			for (int b = 0; b < nb; b++) {
-				DATA_TYPE distance = dist[b];
+				DIST_TYPE distance = dist[b];
 				if (distance < pd[k - 1]) {
 					int i = i0 + b;
 					int slot = k - 1;
@@ -570,6 +602,7 @@ CLASS_ID_TYPE plurality_voting(K_TYPE k, BestPoint *best_points, int num_classes
     return classification_id;
 }
 
+#if !LOWPREC
 /*
 * Classify nbatch points in one parallel pass over the training set.
 * Query features are contiguous per point. The training point is reused
@@ -674,6 +707,8 @@ void knn_classify_batch(Point *new_points, int nbatch, K_TYPE k, int num_classes
 		classes[t] = plurality_voting(k, best_points, num_classes);
 	}
 }
+
+#endif
 
 /*
 * Classify a given Point (instance).

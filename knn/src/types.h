@@ -11,7 +11,7 @@ typedef struct {
 
 typedef struct {
     CLASS_ID_TYPE classification_id;
-    DATA_TYPE distance;
+    DIST_TYPE distance;
 } BestPoint;
 
 #endif //KNN_TYPES_H

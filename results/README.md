@@ -608,3 +608,127 @@ To reproduce (about 30 minutes, on AC power, one profile at a time): run the `pr
 ```sh
 python scripts/roofline.py --all --repeat --version original --version blocked --version simd --opts O2 "O2 -march=native" "Ofast -march=native -flto"
 ```
+
+## Low-precision formats (checkpoints 2.3 and 2.4)
+
+The kNN in FP16, BF16, FP8 (E4M3 and E5M2) and FP4 (E2M1), on the CPU.
+Precision of each step, rounding and overflow: [design decisions](../docs/low-precision-requirements.md#design-decisions).
+All results: [lowprec.md](lowprec.md) (tables), [lowprec.csv](lowprec.csv) (with every run).
+
+### Implementation
+
+- The format is one more value of `DT` (3 to 7), and `LP_KERNEL` chooses the pure (1) or mixed (2) kernel.
+- The kernels are in one C++ file, [lowprec.cpp](../knn/src/lowprec.cpp), because the libraries are C++. The rest stays in C, and double and float builds do not need the libraries.
+- The files are read and normalized in float. The training set is converted once, before the timer starts; each test instance is converted inside the timed loop.
+- The training set is stored by feature, as in the `simd` version, and FP4 packs two values per byte.
+
+| Kernel | How the distances are computed (with AVX2 and F16C) |
+|---|---|
+| FP16 | In float, 8 points at a time, with F16C conversions. Pure rounds back to FP16 after each operation |
+| BF16 | In float, vectorised by GCC. Pure rounds with integer operations after each operation |
+| FP8 pure | Two table lookups per feature (square, sum), one point at a time |
+| FP8 mixed | One lookup per feature in a table of float squares, 8 points at a time (gather) |
+| FP4 | Table lookups with byte shuffles, 32 points at a time. Mixed adds in 16-bit integers, which gives exactly the float sums |
+
+FP8 and FP4 tables are filled with the operators of ml_dtypes.
+
+### Correctness
+
+```sh
+python scripts/get_lowprec_libs.py        # once: download ml_dtypes and Eigen
+python scripts/lowprec_eval.py --check    # formats
+python scripts/verify.py                  # double and float
+```
+
+| Check | Result |
+|---|---|
+| Random features over the whole range of each format, with overflow and NaN: every distance against the library's own operators, bit by bit ([lowprec_test.cpp](../scripts/lowprec_test.cpp)) | 40 of 40 builds without a difference |
+| Class of every test instance against an independent implementation in Python, written from the design document only ([lowprec_oracle.py](../scripts/lowprec_oracle.py)), at `-O2`, `-O2 -march=native` and `-Ofast -march=native -flto` with one thread, and at `-O2` with `KNN_OMP_THREADS=1` (the Makefile default) and 4 threads | 240 of 240 identical |
+| Double and float against the original program, at the same flags (`-Ofast` also with `KNN_SIMD=1`) | 48 of 48 exact |
+
+### Accuracy
+
+Accuracy in %, and in brackets the agreement with double (share of test instances given the same class).
+
+| Format | Kernel | WISDM K = 3 | K = 5 | K = 20 | PAMAP2 K = 3 | K = 5 | K = 20 |
+|---|---|---|---|---|---|---|---|
+| double, float | - | 74.99 | 75.91 | 75.66 | 76.59 | 78.57 | 78.47 |
+| FP16 | pure | 75.06 (99.8) | 75.91 (100.0) | 75.66 (99.9) | 76.59 (100.0) | 78.57 (99.8) | 78.47 (99.9) |
+| FP16 | mixed | 75.02 (100.0) | 75.94 (99.9) | 75.66 (100.0) | 76.59 (100.0) | 78.57 (100.0) | 78.47 (100.0) |
+| BF16 | pure | 74.87 (99.2) | 76.10 (99.4) | 75.75 (99.7) | 76.49 (99.0) | 78.17 (98.8) | 77.88 (98.8) |
+| BF16 | mixed | 75.09 (99.5) | 76.04 (99.8) | 75.66 (99.7) | 76.69 (99.7) | 78.47 (99.8) | 78.27 (99.7) |
+| FP8 E4M3 | pure | 74.45 (92.9) | 75.31 (93.4) | 74.74 (95.3) | 69.64 (82.7) | 70.04 (84.5) | 70.73 (85.5) |
+| FP8 E4M3 | mixed | 75.18 (96.3) | 75.88 (96.7) | 75.43 (97.6) | 76.88 (96.2) | 78.08 (96.7) | 77.78 (97.6) |
+| FP8 E5M2 | pure | 74.04 (88.3) | 73.73 (88.2) | 73.76 (89.9) | 55.75 (62.5) | 55.26 (62.2) | 53.17 (62.2) |
+| FP8 E5M2 | mixed | 74.90 (93.6) | 75.75 (94.4) | 75.88 (95.4) | 77.08 (93.0) | 78.17 (94.3) | 77.88 (96.0) |
+| FP4 E2M1 | pure | 31.36 (31.5) | 31.39 (32.0) | 48.37 (50.3) | 9.82 (10.0) | 9.82 (10.7) | 10.32 (11.4) |
+| FP4 E2M1 | mixed | 63.90 (69.7) | 65.79 (72.0) | 68.54 (75.5) | 70.54 (73.2) | 69.84 (73.5) | 66.96 (72.9) |
+
+- **The mixed kernels of the 16-bit and 8-bit formats keep the accuracy**, within 0.7 points of double. Some are slightly above it; these are differences of a few instances, not an improvement.
+  The classes are not the same, however: FP8 mixed changes 2-7 % of them.
+- **Pure FP16 and BF16 also keep it** (within 0.6 points).
+- **Pure FP8 depends on the data set.** It loses at most 2.2 points in WISDM, but 7-9 (E4M3) and 21-25 (E5M2) in PAMAP2.
+- **FP4 loses accuracy in both kernels.** Mixed keeps 64-71 %; pure is close to useless (10 % in PAMAP2, 31-48 % in WISDM).
+- **E4M3 is better than E5M2 in the pure kernel, and they are similar in the mixed one.** The features are between 0 and 1, so the extra range of E5M2 is not used, while the extra mantissa bit of E4M3 is.
+
+The loss of the pure kernels comes from the sum, not from the stored features: the mixed kernels use the same features.
+The sum stops growing once the terms are too small for it, so many training points end at the same distance, and the lowest training index decides which one is a neighbour:
+
+| Format | Different values in the PAMAP2 training set | Different distances per test instance (median), pure | mixed | Instances with a tie between neighbours 3 and 4, pure | mixed |
+|---|---|---|---|---|---|
+| FP16 | 1001 | 1759 | 6184 | 1.0 % | 0.0 % |
+| BF16 | 507 | 320 | 6184 | 9.1 % | 0.1 % |
+| FP8 E4M3 | 57 | 26 | 6163 | 66.5 % | 0.0 % |
+| FP8 E5M2 | 37 | 14 | 6143 | 81.4 % | 0.2 % |
+| FP4 E2M1 | 3 | 5 | 63 | 100 % | 75.5 % |
+
+With ties this common, the results of the pure FP8 and FP4 kernels depend on the order of the training file.
+
+### Memory
+
+Training features, without the labels (1 byte per instance in every version):
+
+| | double | float | FP16, BF16 | FP8 | FP4 |
+|---|---|---|---|---|---|
+| WISDM (KiB) | 2480 | 1240 | 620 | 310 | 155 |
+| PAMAP2 (KiB) | 4350 | 2175 | 1087 | 544 | 272 |
+
+- Padding the rows to 64 points adds less than 1 % (column `training_bytes_padded` of the CSV).
+- FP8 also needs its tables: 80 KiB in the pure kernel, 256 KiB in the mixed one (of which each data set uses a small part).
+- This is the array the distance loop reads. The program also keeps the float data it read from the file, so its total memory does not shrink; a device would store only the converted array.
+
+### Time and energy
+
+Measured on 2026-12-27 on AC power, with the method of checkpoint 1.3 (`measure.ps1`, one P-core): 2 rounds of 5 runs, in random order in each round.
+All versions use `-Ofast -march=native -flto`. Speedup of the median time over the fastest float version, which is `blocked` in five of the six cases (`simd` for WISDM K = 5):
+
+| Format | Kernel | WISDM K = 3 | K = 5 | K = 20 | PAMAP2 K = 3 | K = 5 | K = 20 |
+|---|---|---|---|---|---|---|---|
+| FP16 | pure | 0.29 | 0.29 | 0.32 | 0.26 | 0.26 | 0.28 |
+| FP16 | mixed | 1.07 | 1.04 | 1.05 | 0.94 | 1.03 | 1.01 |
+| BF16 | pure | 0.27 | 0.27 | 0.29 | 0.24 | 0.25 | 0.26 |
+| BF16 | mixed | 0.85 | 0.84 | 0.86 | 0.79 | 0.79 | 0.80 |
+| FP8 E4M3 | pure | 0.16 | 0.16 | 0.19 | 0.14 | 0.14 | 0.15 |
+| FP8 E4M3 | mixed | 0.35 | 0.35 | 0.38 | 0.30 | 0.30 | 0.33 |
+| FP8 E5M2 | pure | 0.16 | 0.16 | 0.19 | 0.14 | 0.14 | 0.16 |
+| FP8 E5M2 | mixed | 0.35 | 0.35 | 0.39 | 0.30 | 0.31 | 0.32 |
+| FP4 E2M1 | pure | 1.08 | 1.07 | 1.19 | 0.99 | 1.02 | 1.08 |
+| FP4 E2M1 | mixed | 0.81 | 0.81 | 0.89 | 0.76 | 0.76 | 0.79 |
+
+- **No format is clearly faster than float with useful accuracy.** Mixed FP16 comes closest: about the same time as float (0.94-1.07×), the same accuracy, and half the memory.
+- **Mixed FP8 is about 3× slower than float.** The CPU has no FP8 arithmetic, so every feature costs a table lookup.
+- **Pure kernels pay for the emulation:** 3-4× slower than float in 16 bits, 5-7× in FP8.
+- **FP4 is the exception among the pure kernels** (0.99-1.19×), because its tables fit in vector registers. Its accuracy makes that useless here, but it shows how cheap 4-bit operations are.
+- Against the original program (double, `-O2`) every version is faster, except pure FP8 with K = 3 in WISDM (0.94-0.95×).
+- **Smaller data brings little or no speed on this CPU.** The likely reason is that the float training set (1.2-2.1 MiB) already fits in the 3 MB L2 cache of the P-core (not checked with a profiler).
+  On the FPGA the memory and the operators are what cost, so the ranking can be different there.
+- **Power and energy.** All versions draw 11-19 W, with no clear trend by format, so the energy follows the time.
+  The energy of a single run is not precise: the counters refresh about every 8 ms, the fast versions run for 25-100 ms, and the 10 runs of one version typically differ by half of their median.
+  An earlier run of the whole measurement is in [lowprec_previous.csv](lowprec_previous.csv) (compare them with `python scripts/lowprec_eval.py --compare lowprec_previous`). The median times of the 60 versions whose code did not change in between differ by at most 9 %, but the median energies of all versions differ by up to 31 % (6 % typically). The mixed kernels did change in between (they now return bit patterns), and mixed BF16 became 7-15 % faster. The probable reason is that the same edit moved its running sum to a local array: in a small separate test (K = 3 only, data not kept), that change alone gave most of the gain. The large energy losses of FP8 and of the pure 16-bit kernels are clear; the small gains or losses of the versions as fast as float are not.
+
+### Limitations
+
+- The kernels are not equally optimised: all use vector instructions except pure FP8, whose tables are too large for a shuffle. The times compare these implementations, not the formats themselves.
+- `lowprec.cpp` is compiled without `-ffast-math` and without fused multiply-add, to keep each rounding; the float versions use both.
+- Without `-march=native` the FP16 conversions are library calls and the FP4 shuffles are not used. The classes are the same (checked), the times were not measured.
+- Rescaling the features to the range of the format was not evaluated (optional task in [TASK.md](../TASK.md)).
