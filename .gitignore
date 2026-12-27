@@ -72,6 +72,9 @@ coverage.xml
 
 results/profiling/
 
+# Intel Advisor state files (created in the folder Advisor runs from)
+config/
+
 # Trial sweeps (python scripts/run_experiments.py --out results/trial.csv)
 results/trial*
 results/charts_trial/

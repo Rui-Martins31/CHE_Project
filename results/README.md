@@ -489,3 +489,120 @@ For float against double, `sqrtf` is paired with `sqrt`.
 - With `-flto` most functions are inlined into `main`, so gprof shows `main` as the only hotspot. The `-O3 -fno-inline` builds show the real split.
 - `-march=native` with MinGW-w64 can produce AVX code that crashes, because GCC cannot align the stack to 32 bytes on Windows x64. A crashed build is recorded as `fail` and shown as `×` in the heatmaps.
 - An earlier time-only sweep (committed on 23 Oct, not pinned to a core, no machine or power settings recorded) is in the git history as the previous `results/experiments.csv`. It is not comparable with these measurements and is not used.
+
+## Roofline of the code versions (checkpoint 1.3)
+
+### Problem: impossible positions
+
+The first rooflines of the fast versions had points above the machine's roofs, for example 126 GFLOPS for a double-precision loop when the single-thread DP peak is 71 GFLOPS.
+Advisor counts the FLOP and bytes of a loop, but it samples the loop's time (every 10 ms by default), and GFLOPS = FLOP / sampled time.
+The sampled time was too short. Two problems were found:
+
+1. **Too few samples.** The fast versions run the distance loop for only 12-50 ms, i.e. 1-5 samples.
+2. **Slow console output.** Advisor and VTune start the program with a Windows console as its stdout, even when the tool's own output goes to a file. The program prints one line per classified instance, and that `printf` is about 100 times slower on a console:
+
+| How the program runs | stdout | Time per `printf` |
+|---|---|---|
+| Normally, output to a file or pipe | file / pipe | 0.11 / 0.16 µs |
+| Under Advisor | console | 20-23 µs |
+| Under VTune | console | 17-27 µs |
+
+For WISDM (3163 instances) this is about 63 ms per run, more than the distance loop itself (about 45-50 ms).
+With the same binary (WISDM, K = 3, float, `blocked`, `-Ofast -march=native -flto`, 40 passes), Advisor gave the main loop 0.60-1.25 s with the console and 1.83-2.14 s without it; the program's own timer gave 2.13-2.43 s for the whole classification.
+Why Advisor loses loop samples while the program writes to a console was not investigated.
+This also explains the large `printf` share that VTune shows for the fast versions: it does not exist in a normal run.
+
+### What was tried
+
+| Attempt | Outcome |
+|---|---|
+| Sampling every 1 ms instead of 10 ms | Not enough: 0.026-0.045 s for the same loop over 3 runs |
+| Repeating the whole program in one process | More samples, but still 22-32 ms per pass instead of 45-50 ms |
+| Pinning the whole process to CPU 12 | Worse (9-11 ms per pass): Advisor's thread shares the CPU with the program |
+| Output away from the console | **Fixes the loop time** |
+| Same stack position as a normal run | Removes a 9× slowdown that the driver itself caused in one build (below) |
+| Also pinning only the main thread to CPU 12 | More stable: the program's time stays at 2.09-2.12 s, instead of 2.46-2.70 s unpinned (same build, 4 runs each) |
+
+### Solution
+
+[`scripts/repeat_main.c`](../scripts/repeat_main.c) is a driver used only for profiling. The kNN sources are compiled unchanged, with `main` renamed. The driver:
+
+- runs the whole program R times in one process, with R chosen by `profile_intel.py` for about 2 s of classification (about 200 samples);
+- sends stdout to a file, as in a normal redirected run;
+- pins the main thread, and only that one, to CPU 12 (a P-core);
+- gives the program the same stack position (offset within a 4 KB page) as in a normal run, see below.
+
+```sh
+python scripts/profile_intel.py wisdm 3 2 --version blocked --opt "Ofast -march=native -flto" --no-vtune --repeat
+```
+
+`profile_intel.py` also records the program's own classification time in the survey run (`advisor_settings.txt`), and `roofline.py` uses it as a check: no kNN loop can take longer than the whole classification, and FLOP / classification time is a lower bound for the loop's GFLOPS (column `min_gflops`).
+
+First check (WISDM, K = 3, float, `blocked`, `-Ofast -march=native -flto`, 37 passes): Advisor gives the classification loop 1.935 s and the program's timer 1.983 s (2 % apart).
+The distance loop takes 1.725 s, about 67 GFLOPS, within the 63-70 GFLOPS estimated without any tool.
+
+### A side effect: a stack spill across a page boundary
+
+With the first version of the driver, PAMAP2 double `blocked` at `-Ofast -march=native -flto` took 0.88 s per pass instead of 0.10 s, every time, also without Advisor and without pinning.
+In this build gcc stores a 32-byte register to the stack in every iteration of the distance loop (`vmovupd %ymm,0x20(%rsp)`), although Windows only guarantees 16-byte stack alignment.
+The driver's own stack frame had moved that slot across a 4 KB page boundary. Moving the stack in 16-byte steps shows the effect:
+
+| Page offset of the 32-byte slot | Time per pass |
+|---|---|
+| 4080 (crosses the page) | 0.87-0.88 s |
+| 13 other offsets tried (some cross a cache line, none a page) | 0.09-0.13 s |
+
+The driver now reproduces the stack offset of a normal run (checked with gdb in three builds).
+The normal program is not affected, but only by chance: a change to the stack frame could trigger it.
+
+### Validation
+
+27 profiles: WISDM float, PAMAP2 float and PAMAP2 double (K = 3) × 3 versions × 3 flag sets.
+
+- The program's time per pass under Advisor agrees with the reference measured without tools ([final_measurements.csv](final_measurements.csv)): within 6 % in 26 profiles, 12 % slower in one (PAMAP2 float, `simd`, `-O2 -march=native`).
+- No loop is above its compute peak or the L1 roof, and no loop takes longer than the whole classification.
+- 24 profiles were collected before the stack position was fixed. They were kept because their times agree with the reference; the three that did not agree were collected again.
+
+### Results
+
+GFLOPS of the main distance loop; in brackets, the lower bound FLOP / classification time. AI in FLOP/byte.
+
+| Scenario | Flags | original | blocked | simd |
+|---|---|---|---|---|
+| WISDM float | `-O2` | 12.8 (≥ 11.0), AI 0.38 | 9.8 (≥ 8.3), AI 0.38 | 38.1 (≥ 27.4), AI 0.25 |
+| WISDM float | `-O2 -march=native` | 7.5 (≥ 6.2), AI 0.38 | 7.3 (≥ 6.2), AI 0.38 | 45.3 (≥ 33.0), AI 0.25 |
+| WISDM float | `-Ofast -march=native -flto` | 71.0 (≥ 45.4), AI 0.75 | 70.8 (≥ 60.3), AI 0.76 | 69.1 (≥ 54.2), AI 0.38 |
+| PAMAP2 double | `-O2` | 10.5 (≥ 8.7), AI 0.19 | 10.7 (≥ 8.7), AI 0.19 | 13.7 (≥ 12.5), AI 0.12 |
+| PAMAP2 double | `-O2 -march=native` | 4.8 (≥ 4.4), AI 0.19 | 4.7 (≥ 4.5), AI 0.19 | 19.2 (≥ 16.1), AI 0.12 |
+| PAMAP2 double | `-Ofast -march=native -flto` | 25.4 (≥ 15.4), AI 0.19 | 30.4 (≥ 16.8), AI 0.12 | 17.6 (≥ 16.1), AI 0.19 |
+| PAMAP2 float | `-O2` | 10.6 (≥ 8.8), AI 0.38 | 10.7 (≥ 9.1), AI 0.38 | 42.8 (≥ 31.4), AI 0.25 |
+| PAMAP2 float | `-O2 -march=native` | 4.9 (≥ 4.5), AI 0.38 | 4.8 (≥ 4.5), AI 0.38 | 46.9 (≥ 34.7), AI 0.25 |
+| PAMAP2 float | `-Ofast -march=native -flto` | 74.5 (≥ 57.0), AI 0.75 | 78.3 (≥ 66.2), AI 0.76 | 72.8 (≥ 61.1), AI 0.38 |
+
+Single-thread roofs (median): scalar add 9.1 GFLOPS, DP / SP vector FMA 69.9 / 140.6 GFLOPS, L1 / L2 / L3 439 / 176 / 50 GB/s.
+All values: [roofline_versions.csv](roofline_versions.csv), [roofs_versions.csv](roofs_versions.csv).
+
+![WISDM float](figures/roofline_versions_wisdm_k3_float.svg)
+![PAMAP2 float](figures/roofline_versions_pamap2_k3_float.svg)
+![PAMAP2 double](figures/roofline_versions_pamap2_k3_double.svg)
+
+### Main observations
+
+- **At `-O2` the original and `blocked` stay near the scalar add roof** (about 10-13 GFLOPS): the loop is not vectorised, and `blocked` only changes the selection, not the distance loop.
+- **`-march=native` at `-O2` moves them down, below the scalar roof** (4.7-7.5 GFLOPS) at the same AI, consistent with the FMA dependency chain described in [TASK.md](../TASK.md).
+- **`simd` leaves the scalar roof already at `-O2`**: 38-43 GFLOPS in float. Its AI is lower (0.25 instead of 0.375 in float) because it also loads and stores the partial distances of the block, so it needs more bandwidth per FLOP.
+- **At `-Ofast -march=native -flto` all versions in float reach about 70-78 GFLOPS**, half of the SP FMA peak. The AI of the original and `blocked` doubles to 0.75, because the test instance stays in registers instead of being loaded for each training point. The loop does one subtraction and one FMA per feature, 3 FLOP in 2 operations, so it cannot reach the FMA peak.
+- **PAMAP2 double gains much less** (18-30 GFLOPS, against 73-78 in float). Doubling the element size halves the elements per vector, which explains a factor of 2. The rest is consistent with memory: the training set (4.5 MB) no longer fits in the 3 MB L2 cache.
+- **`blocked` is faster than the original at `-Ofast` mainly because of the selection**: in WISDM float both distance loops are at the same point (71 GFLOPS), but the loop is 64 % of the original's time and 85 % of `blocked`'s.
+
+### Limitations
+
+- The loop time is still sampled (about 100-200 samples per run). In repeated runs of the same build it varied by about ±10 %. The FLOP and byte counts are exact.
+- With `-Ofast`, Advisor splits the double-precision distance work of the original and `blocked` between the inner loop and the loop around it, so the inner loop's GFLOPS may be too high (25 and 30, with lower bounds 15 and 17). The true values lie between the two.
+- Bandwidths count every load and store, including those to the stack and the distance buffer (in L1), so a point above the L2 line does not mean that the training set is read faster than L2 allows.
+
+To reproduce (about 30 minutes, on AC power, one profile at a time): run the `profile_intel.py` command above for each scenario, version and flag set, then
+
+```sh
+python scripts/roofline.py --all --repeat --version original --version blocked --version simd --opts O2 "O2 -march=native" "Ofast -march=native -flto"
+```
