@@ -75,6 +75,16 @@
 #define LP_KERNEL 1 // DT >= 3 only. 1: pure (all arithmetic in the format); 2: mixed (features in the format, arithmetic in float)
 #endif
 
+#ifndef LP_RESCALE
+#define LP_RESCALE 0 // DT == 7 only. 1: features rescaled from [0, 1] to [-6, 6] before the conversion; 0: not rescaled
+#endif
+
+#if LP_RESCALE != 0 && LP_RESCALE != 1
+#error "LP_RESCALE must be 0 or 1"
+#elif LP_RESCALE == 1 && DT != 7
+#error "LP_RESCALE=1 is only available for FP4 (DT=7)"
+#endif
+
 #if DT == 1	//double
 	#define DATA_TYPE double
 	#define MAX_FP_VAL DBL_MAX

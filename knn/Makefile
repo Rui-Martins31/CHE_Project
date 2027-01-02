@@ -34,6 +34,8 @@ K ?= 3
 DT ?= 1
 # only for DT = 3 to 7. 1: pure, all arithmetic in the format; 2: mixed, features in the format and arithmetic in float
 LP_KERNEL ?= 1
+# only for DT = 7. 1: features rescaled from [0, 1] to [-6, 6] before the conversion; 0: not rescaled
+LP_RESCALE ?= 0
 SPECIALIZED ?= 1
 USE_SQRT ?= 1
 # 1: sqrtf when DT=2 (float); 0: always sqrt (double)
@@ -115,6 +117,7 @@ CFLAGS = $(OPT) \
 	-D K=$(K) \
 	-D DT=$(DT) \
 	-D LP_KERNEL=$(LP_KERNEL) \
+	-D LP_RESCALE=$(LP_RESCALE) \
 	-D SPECIALIZED=$(SPECIALIZED) \
 	-D MATH_TYPE=$(MATH_TYPE) \
 	-D DIST_METHOD=1 \
@@ -126,6 +129,15 @@ CFLAGS = $(OPT) \
 	-D KNN_SIMD=$(KNN_SIMD) -D KNN_OMP_THREADS=$(KNN_OMP_THREADS) -D KNN_BLOCK=$(KNN_BLOCK) \
 	-D TRAIN_PATH=\"$(TRAIN_PATH)\" \
 	-D TEST_PATH=\"$(TEST_PATH)\"
+
+# Rescaled features can fall exactly halfway between two FP4 values, so the last bit of
+# the normalization (features.c) matters. Every file and the link need both flags: -Ofast
+# changes the division of the normalization, and with only -fno-fast-math and -flto GCC
+# uses FMA for the rescaling, although lowprec.cpp has -ffp-contract=off.
+# strip: in cmd, "set LP_RESCALE=0 && make ..." leaves a space after the 0.
+ifneq ($(strip $(LP_RESCALE)),0)
+CFLAGS += -fno-fast-math -ffp-contract=off
+endif
 
 LDFLAGS = -lm -fopenmp
 

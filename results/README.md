@@ -668,7 +668,7 @@ Accuracy in %, and in brackets the agreement with double (share of test instance
   The classes are not the same, however: FP8 mixed changes 2-7 % of them.
 - **Pure FP16 and BF16 also keep it** (within 0.6 points).
 - **Pure FP8 depends on the data set.** It loses at most 2.2 points in WISDM, but 7-9 (E4M3) and 21-25 (E5M2) in PAMAP2.
-- **FP4 loses accuracy in both kernels.** Mixed keeps 64-71 %; pure is close to useless (10 % in PAMAP2, 31-48 % in WISDM).
+- **FP4 loses accuracy in both kernels.** Mixed keeps 64-71 %; pure is close to useless (10 % in PAMAP2, 31-48 % in WISDM). Rescaling the features recovers most of it in the mixed kernel: see [below](#fp4-with-rescaled-features).
 - **E4M3 is better than E5M2 in the pure kernel, and they are similar in the mixed one.** The features are between 0 and 1, so the extra range of E5M2 is not used, while the extra mantissa bit of E4M3 is.
 
 The loss of the pure kernels comes from the sum, not from the stored features: the mixed kernels use the same features.
@@ -726,9 +726,53 @@ All versions use `-Ofast -march=native -flto`. Speedup of the median time over t
   The energy of a single run is not precise: the counters refresh about every 8 ms, the fast versions run for 25-100 ms, and the 10 runs of one version typically differ by half of their median.
   An earlier run of the whole measurement is in [lowprec_previous.csv](lowprec_previous.csv) (compare them with `python scripts/lowprec_eval.py --compare lowprec_previous`). The median times of the 60 versions whose code did not change in between differ by at most 9 %, but the median energies of all versions differ by up to 31 % (6 % typically). The mixed kernels did change in between (they now return bit patterns), and mixed BF16 became 7-15 % faster. The probable reason is that the same edit moved its running sum to a local array: in a small separate test (K = 3 only, data not kept), that change alone gave most of the gain. The large energy losses of FP8 and of the pure 16-bit kernels are clear; the small gains or losses of the versions as fast as float are not.
 
+### FP4 with rescaled features
+
+The normalized features lie in [0, 1], where FP4 only has the values 0, 0.5 and 1.
+With `LP_RESCALE=1` (off by default) they are mapped to [-6, 6] before the conversion, which uses all 15 values of the format.
+Design: [FP4 with rescaled features](../docs/low-precision-requirements.md#fp4-with-rescaled-features). All results: [lowprec_rescale.md](lowprec_rescale.md) (tables), [lowprec_rescale.csv](lowprec_rescale.csv) (with every run).
+
+```sh
+python scripts/lowprec_eval.py --check      # includes 56 checks with the option on
+python scripts/lowprec_eval.py --rescale    # float and FP4, with and without rescaling, in one session
+```
+
+**Checks.** All 336 pass: the 280 of the table above, and 56 with the option on (8 builds of the library test, 48 comparisons of every class with the Python version). The 12 measured builds with the option on have no fused multiply-add. Double and float are still exact (48 of 48).
+
+**Accuracy** in %, and in brackets the agreement with double:
+
+| | WISDM K = 3 | K = 5 | K = 20 | PAMAP2 K = 3 | K = 5 | K = 20 |
+|---|---|---|---|---|---|---|
+| Double, float | 74.99 | 75.91 | 75.66 | 76.59 | 78.57 | 78.47 |
+| Mixed | 63.90 (69.7) | 65.79 (72.0) | 68.54 (75.5) | 70.54 (73.2) | 69.84 (73.5) | 66.96 (72.9) |
+| **Mixed, rescaled** | 74.68 (88.1) | 75.69 (90.5) | 76.04 (93.0) | 76.09 (91.6) | 76.69 (91.9) | 78.17 (94.9) |
+| Pure | 31.36 (31.5) | 31.39 (32.0) | 48.37 (50.3) | 9.82 (10.0) | 9.82 (10.7) | 10.32 (11.4) |
+| Pure, rescaled | 30.41 (30.3) | 30.38 (30.8) | 38.95 (40.9) | 8.73 (8.4) | 8.73 (8.3) | 8.73 (8.0) |
+
+- **With the mixed kernel, rescaling recovers almost all the accuracy lost by FP4.** It is 5.6-11.2 points better than without rescaling. Compared with double it loses 1.9 points in PAMAP2 K = 5 and at most 0.5 in the other cases.
+- **The classes are still not the same as in double:** 5-12 % of them change, more than with mixed FP8 E4M3 (2-4 %).
+- **With the pure kernel, rescaling makes the accuracy worse** (a negative result). The differences are 12 times larger but the sum still cannot pass 6, so almost every distance ends at 6 and nearly every instance gets the first K training points as neighbours. In PAMAP2 every instance gets the same class.
+- So FP4 needs both things to be useful here: rescaled features and a wider sum.
+
+**Time** in ms, and in brackets the speedup over the fastest float version of the same session.
+Measured on 2027-01-02 on AC power, with the method used [above](#time-and-energy):
+
+| | WISDM K = 3 | K = 5 | K = 20 | PAMAP2 K = 3 | K = 5 | K = 20 |
+|---|---|---|---|---|---|---|
+| Mixed | 63.2 (0.82) | 64.7 (0.81) | 68.7 (0.87) | 32.4 (0.78) | 33.3 (0.77) | 35.2 (0.80) |
+| Mixed, rescaled | 59.2 (0.88) | 62.7 (0.84) | 70.5 (0.85) | 32.2 (0.78) | 33.0 (0.78) | 35.9 (0.79) |
+| Pure | 48.0 (1.08) | 48.5 (1.08) | 50.0 (1.20) | 25.2 (1.00) | 25.2 (1.01) | 26.1 (1.08) |
+| Pure, rescaled | 47.0 (1.10) | 47.3 (1.11) | 48.1 (1.24) | 25.1 (1.00) | 25.2 (1.02) | 25.6 (1.10) |
+
+- **Rescaling has no measurable cost.** The times with and without it differ by at most 7 %, in both directions, which is within the variation seen between two measurements (9 %). Part of the difference may come from the compiler flags that the option needs, which also let GCC inline the kernels.
+  Up to 2 of the 10 runs of some mixed versions, with and without rescaling, took 30-52 % longer than the median (cause not investigated). The medians are little affected.
+- **Mixed FP4 with rescaling is 12-22 % slower in throughput than float**, with an eighth of its memory (155 KiB in WISDM, 272 KiB in PAMAP2, the same as without rescaling).
+- **It is a better trade-off than mixed FP8 E4M3 on this CPU,** if the class changes above are acceptable: 2.2-2.6 times faster with half the memory, for an accuracy between 1.4 points lower and 0.6 higher. The E4M3 times are from the session of December. The float and FP4 versions measured in both sessions differ by at most 3.3 % in time, although the battery was at 76 % then and 29 % now (both on AC power).
+- **Energy: no conclusion about the rescaling.** The medians with and without it differ by -27 % to +31 %, in both directions, but the energies are noisy: FP4 versions whose code did not change differ by up to 41 % from the December session.
+
 ### Limitations
 
 - The kernels are not equally optimised: all use vector instructions except pure FP8, whose tables are too large for a shuffle. The times compare these implementations, not the formats themselves.
 - `lowprec.cpp` is compiled without `-ffast-math` and without fused multiply-add, to keep each rounding; the float versions use both.
 - Without `-march=native` the FP16 conversions are library calls and the FP4 shuffles are not used. The classes are the same (checked), the times were not measured.
-- Rescaling the features to the range of the format was not evaluated (optional task in [TASK.md](../TASK.md)).
+- Only one way of rescaling was evaluated, and only for FP4: see [above](#fp4-with-rescaled-features).

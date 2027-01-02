@@ -337,7 +337,11 @@ int main() {
       printf("kNN: data type used = double\n");
 	#else
       const char *formats[] = {"FP16", "BF16", "FP8 E4M3", "FP8 E5M2", "FP4 E2M1"};
+	  #if LP_RESCALE == 1
+      printf("kNN: data type used = %s, %s kernel, features rescaled to [-6, 6]\n", formats[DT - 3], LP_KERNEL == 1 ? "pure" : "mixed");
+	  #else
       printf("kNN: data type used = %s, %s kernel\n", formats[DT - 3], LP_KERNEL == 1 ? "pure" : "mixed");
+	  #endif
 	#endif
     printf("kNN: size of the training features = %u bytes\n", (unsigned) knn_training_bytes());
 	

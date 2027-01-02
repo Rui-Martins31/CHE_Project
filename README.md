@@ -85,7 +85,8 @@ make run SCENARIO=wisdm K=5 DT=2   # K = 3/5/7/20, DT: 1 = double, 2 = float
 Other variables you can override: `READ`, `SPECIALIZED`, `USE_SQRT`, `OPT` (e.g. `OPT=-O3`), and `DATA_DIR` (to use datasets stored elsewhere).
 
 Low-precision versions (checkpoint 2) are `DT=3` (FP16), `4` (BF16), `5` (FP8 E4M3), `6` (FP8 E5M2) and `7` (FP4 E2M1), with `LP_KERNEL=1` (pure, all arithmetic in the format) or `2` (mixed, arithmetic in float).
-They need `g++` and two header-only libraries, downloaded once:
+With FP4, `LP_RESCALE=1` (default 0) rescales the features from [0, 1] to [-6, 6] before the conversion, to use all the values of the format; see [FP4 with rescaled features](docs/low-precision-requirements.md#fp4-with-rescaled-features).
+The low-precision versions need `g++` and two header-only libraries, downloaded once:
 
 ```sh
 python scripts/get_lowprec_libs.py      # from the repository root

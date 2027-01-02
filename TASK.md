@@ -135,8 +135,13 @@ Results in [results/README.md](results/README.md#low-precision-formats-checkpoin
 ### Optional, if there is time at the end
 
 - [x] Compare pure against mixed, and FP8 E4M3 against E5M2 (done as part of 2.4)
-- [ ] Features rescaled to the range of the format, mainly for FP4.
-  - Why it is worth doing: in a throwaway prototype (2026-12-27, not in the repository, saturating arithmetic), K = 3 accuracy for PAMAP2 was 9.8% with pure FP4, 70.5% with mixed FP4 and 76.1% with mixed FP4 rescaled to [-6, 6], against 76.6% in float. The real implementation confirms the first two (9.82% and 70.54%); the rescaled one is still to be measured.
+- [x] Features rescaled to the range of the format, for FP4 only (`LP_RESCALE=1`, off by default).
+  - Why it is worth doing: in a throwaway prototype (2026-12-27, not in the repository, saturating arithmetic), K = 3 accuracy for PAMAP2 was 9.8% with pure FP4, 70.5% with mixed FP4 and 76.1% with mixed FP4 rescaled to [-6, 6], against 76.6% in float. The real implementation confirms all three (9.82%, 70.54% and 76.09%).
+  - [x] Design documented ([FP4 with rescaled features](docs/low-precision-requirements.md#fp4-with-rescaled-features), 2027-01-02)
+  - [x] Implemented: `LP_RESCALE` in the Makefile (which also adds `-fno-fast-math -ffp-contract=off` when it is 1), `params.h`, `lowprec.cpp` and `main.c`; with it off the program does not change
+  - [x] Checked: library test and independent Python version with the option on (56 new checks), the existing 280 checks, no fused multiply-add in the measured builds, and double and float with `scripts/verify.py`
+  - [x] Measured: WISDM and PAMAP2, K = 3, 5, 20, pure and mixed, with and without rescaling in the same session (`results/lowprec_rescale.csv`)
+  - [x] Results written in [results/README.md](results/README.md#fp4-with-rescaled-features), and the change to the code added to the report notes below
 
 ## Final deliverables
 
@@ -177,6 +182,11 @@ Results in [results/README.md](results/README.md#low-precision-formats-checkpoin
     - Makefile: `make run` and `make all` now always rebuild. Before, changing only `K`, `DT` or `SCENARIO` ran the previous program (all the scripts already used `make comp`, so no result was affected). `comp` is now in `.PHONY`, so a file with that name does not stop the build.
     - Two problems found in review and fixed in the Makefile for `DT` >= 3: linking with `-Ofast` makes the program treat subnormals as zero (`-mno-daz-ftz`), and MinGW may save AVX registers to a misaligned stack, which crashed at `-O0 -march=native` (`-Wa,-muse-unaligned-vector-move`).
     - Tried and replaced: Eigen's own BF16 operations in the pure kernel were about 4× slower than rounding with integer operations (single unpinned runs); GCC does not vectorise `_Float16` on this CPU, so FP16 uses F16C instructions directly; reading the FP8 mixed table without gather was about 1.5× slower.
+    - Option `LP_RESCALE=1` (2027-01-02, FP4 only, off by default): FP4 has only 3 values in [0, 1], so `encode()` in `lowprec.cpp` maps the features to [-6, 6] (`12 * x - 6`) before the conversion, for the training set and the test instances. The kernels are the same. `params.h` rejects the option with other formats, and `main.c` prints that the features were rescaled.
+      - Compiler flags: with the option on, the Makefile adds `-fno-fast-math -ffp-contract=off` to every file and to the link, because some rescaled values fall exactly halfway between two FP4 values and the last bit of the normalization then decides the result. Seen with WISDM, K = 3, mixed, `-Ofast -march=native -flto`: without these flags test instance 3143 gets class 4 instead of 5; with only `-fno-fast-math`, GCC uses two fused multiply-adds (no class changes). With both there are none, and the classes are the same as at `-O2`.
+      - With the option off, 96 versions (all formats, K = 3 and 5, two flag sets) have the same machine code and output as before the change.
+      - `lowprec_test.cpp` also tests the conversion alone, because a mistake in it may not change any class. It fails if the map is fused or written as `12 * (x - 0.5)`.
+      - Result ([results/README.md](results/README.md#fp4-with-rescaled-features)): mixed FP4 goes from 64-71 % to 74.7-78.2 % accuracy, within 1.9 points of double, at the same speed and memory. Pure FP4 gets worse, because its sum saturates at 6 (negative result, report it too).
   - [ ] Low-precision optimizations not evaluated but expected to matter: a vectorised pure FP8 kernel (the features only use 57 of the 256 E4M3 codes, so smaller tables could fit in vector registers), and FP8 mixed with 16-bit integer arithmetic instead of tables.
-  - [ ] WISDM size: the statement's table says n = 4336, m = 1082, but the data and all results use n = 7383, m = 3163. Ask the professor.
+  - [ ] WISDM size: say in the report that we use n = 7383, m = 3163. The official documents are not consistent: the statement's tables (pages 2 and 4) and slides 9 and 18 say n = 4336, m = 1082, but the sample output in the statement (page 2) and slide 11 show n = 7383, m = 3163, the same as the data files we were given and all our results.
 - [ ] Presentation and discussion

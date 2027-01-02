@@ -9,6 +9,7 @@
 *
 * LP_KERNEL == 1 (pure): every operation is rounded to the format.
 * LP_KERNEL == 2 (mixed): the features are stored in the format, the arithmetic is in float.
+* LP_RESCALE == 1 (FP4 only): the features are mapped from [0, 1] to [-6, 6] before the conversion.
 *
 * The kernels return each distance as its bit pattern (pure: in the format; mixed: in float).
 * A distance is never negative, so the integer order of the patterns is the order of the
@@ -205,6 +206,11 @@ alignas(64) static uint8_t train[NUM_FEATURES][ROW_POINTS];
 static uint8_t query[NUM_FEATURES];
 
 static uint8_t encode(float value) {
+	#if LP_RESCALE == 1
+	// two roundings, in this order: with FMA or 12 * (value - 0.5) some ties would be lost
+	value = 12.0f * value;
+	value = value - 6.0f;
+	#endif
 	return static_cast<lp_t>(value).rep() & (CODES - 1);
 }
 

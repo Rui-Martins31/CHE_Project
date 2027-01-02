@@ -1,11 +1,14 @@
 """Predict the classes of the low-precision kNN with numpy, independently of the C code.
 
-Written from the specification only (docs/low-precision-requirements.md, "Formats" and
-"Design decisions"), to test the C/C++ versions against. For each scenario, format and
-kernel it gives the class of every test instance for K = 3, 5 and 20:
+Written from the specification only (docs/low-precision-requirements.md, "Formats",
+"Design decisions" and "FP4 with rescaled features"), to test the C/C++ versions against.
+For each scenario, format and kernel it gives the class of every test instance for
+K = 3, 5 and 20:
     pure    diff, square and running sum are each rounded to the format
     mixed   the features are stored in the format, the arithmetic is float32
 The format "float" is the unchanged float32 kNN (DT=2), used to check this script.
+With rescaling (e2m1 only) the features are mapped from [0, 1] to [-6, 6] before the
+conversion, and the values beyond the largest one saturate.
 
 Results are cached in knn/bin/lowprec/oracle/; editing this file or the data
 invalidates them.
@@ -13,11 +16,13 @@ invalidates them.
 Examples:
     python scripts/lowprec_oracle.py                      # all 20 combinations
     python scripts/lowprec_oracle.py --scenario wisdm --format e4m3 --kernel pure
+    python scripts/lowprec_oracle.py --rescale            # e2m1 with rescaled features
     python scripts/lowprec_oracle.py --self-test
 
 From another script:
     from lowprec_oracle import classes
     classes("wisdm", "fp16", "pure")[3]                   # K = 3, one class per instance
+    classes("wisdm", "e2m1", "mixed", rescale=True)[3]
 """
 
 import argparse
@@ -125,7 +130,8 @@ def distances(test, train_t, fmt, kernel):
     # The sum never decreases and is at least as large as each square, so looking at the
     # final value covers every operation. In E2M1 a few distances do overflow (4 + 2 = 6,
     # then 6 + 2): they stay at 6 from then on, which is the same as limiting the final
-    # value. No other format overflows with this data.
+    # value. With rescaled features a difference or a square may also be above 6, and either
+    # one takes the sum to 6 at once. No other format overflows with this data.
     if pure and fmt.saturates:
         np.minimum(acc, np.float32(fmt.largest), out=acc)
     elif pure:
@@ -163,14 +169,27 @@ def load_data(scenario):
     return train, train_labels, test, test_labels
 
 
-def load_features(scenario, fmt):
+def rescale_features(x):
+    """Map [0, 1] to [-6, 6] in two float32 operations, each rounded: 12 * x, then - 6."""
+    assert x.dtype == np.float32
+    scaled = np.multiply(x, np.float32(12))
+    return np.subtract(scaled, np.float32(6), out=scaled)
+
+
+def convert_rescaled(x, fmt):
+    """Rescaled features in the format; values beyond the largest one saturate."""
+    values = round_to(rescale_features(x), fmt)
+    return np.clip(values, np.float32(-fmt.largest), np.float32(fmt.largest), out=values)
+
+
+def load_features(scenario, fmt, rescale=False):
     """Training and test features converted to the format (as float32 values)."""
     train, _, test, _ = load_data(scenario)
     if fmt is None:
         return train, test
     converted = []
     for values in (train, test):
-        values = round_to(values.copy(), fmt)
+        values = convert_rescaled(values, fmt) if rescale else round_to(values.copy(), fmt)
         size = np.abs(values)
         assert size.max() <= fmt.largest, "overflow, not modelled here"
         # Values are then multiples of 2^-60 and the squares multiples of 2^-120, so
@@ -200,9 +219,9 @@ def vote(labels, k, num_classes):
     return np.where(counts.max(axis=1) > 1, counts.argmax(axis=1), first)
 
 
-def compute_classes(scenario, fmt_name, kernel, sqrt=False):
+def compute_classes(scenario, fmt_name, kernel, sqrt=False, rescale=False):
     fmt = None if fmt_name == "float" else FORMATS[fmt_name]
-    train, test = load_features(scenario, fmt)
+    train, test = load_features(scenario, fmt, rescale)
     train_labels = load_data(scenario)[1]
     train_t = np.ascontiguousarray(train.T)
     labels = []
@@ -224,16 +243,18 @@ def cache_key(scenario):
     return digest.hexdigest()[:16]
 
 
-def classes(scenario, fmt, kernel):
+def classes(scenario, fmt, kernel, rescale=False):
     """Predicted class of every test instance: {3: array, 5: array, 20: array}."""
+    if rescale and fmt != "e2m1":
+        raise ValueError(f"only e2m1 can be rescaled, not {fmt}")
     if fmt == "float":
         kernel = "mixed"  # both kernels are the same thing in float
-    slug = f"{scenario}_{fmt}_{kernel}"
+    slug = f"{scenario}_{fmt}{'-rescaled' if rescale else ''}_{kernel}"
     path = CACHE_DIR / f"{slug}_{cache_key(scenario)}.npz"
     if path.is_file():
         with np.load(path) as saved:
             return {k: saved[f"k{k}"] for k in K_VALUES}
-    result = compute_classes(scenario, fmt, kernel)
+    result = compute_classes(scenario, fmt, kernel, rescale=rescale)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     for old in CACHE_DIR.glob(f"{slug}_*.npz"):
         old.unlink(missing_ok=True)
@@ -358,6 +379,20 @@ def self_test():
     got = distances(test, np.zeros((5, 1), np.float32), FORMATS["e2m1"], "pure")[:, 0]
     check("e2m1 saturation and stagnation", int((got != [6, 4]).sum()), 2)
 
+    # Rescaled features: the table of test values of the specification, then the 14 ties
+    # between two E2M1 values, which the map reaches exactly from (tie + 6) / 12.
+    table = np.array([
+        (-0.48, -6), (0, -6), (0.0625, -6), (0.1, -4), (0.25, -3), (0.4375, -1), (0.47916666, 0),
+        (0.5, 0), (0.5625, 1), (0.75, 3), (0.9, 4), (0.95, 6), (1, 6), (1.36, 6)], np.float32)
+    got = convert_rescaled(table[:, 0], FORMATS["e2m1"])
+    check("e2m1 rescaled test values", int((got != table[:, 1]).sum()), len(table))
+    ties = np.array([0.25, 0.75, 1.25, 1.75, 2.5, 3.5, 5], np.float32)
+    want = np.array([0, 1, 1, 2, 2, 4, 4], np.float32)
+    ties, want = np.concatenate([ties, -ties]), np.concatenate([want, -want])
+    x = (ties + np.float32(6)) / np.float32(12)
+    wrong = (rescale_features(x) != ties) | (convert_rescaled(x, FORMATS["e2m1"]) != want)
+    check("e2m1 rescaled ties", int(wrong.sum()), len(ties))
+
     # The float kNN against the original program (USE_SQRT=1, so also with sqrt: two
     # different squares can have the same float32 root, which changes the ties).
     for scenario in SCENARIOS:
@@ -382,6 +417,8 @@ def main():
     parser.add_argument("--format", choices=(*FORMATS, "float"),
                         help="default: the five low-precision formats")
     parser.add_argument("--kernel", choices=KERNELS)
+    parser.add_argument("--rescale", action="store_true",
+                        help="rescale the features to [-6, 6] first (e2m1 only, the default format then)")
     parser.add_argument("--workers", type=int, default=max(1, min(6, (os.cpu_count() or 2) // 2)),
                         help="processes (default %(default)s)")
     parser.add_argument("--self-test", action="store_true",
@@ -389,13 +426,16 @@ def main():
     args = parser.parse_args()
     if args.self_test:
         return self_test()
+    if args.rescale and args.format not in (None, "e2m1"):
+        parser.error("--rescale is only for --format e2m1")
 
     jobs = list(product(
         [args.scenario] if args.scenario else SCENARIOS,
-        [args.format] if args.format else FORMATS,
+        [args.format] if args.format else ["e2m1"] if args.rescale else FORMATS,
         [args.kernel] if args.kernel else KERNELS,
+        [args.rescale],
     ))
-    print("Accuracy (%)\n")
+    print(f"Accuracy (%){', rescaled features' if args.rescale else ''}\n")
     print(f"{'scenario':9} {'format':6} {'kernel':6} " + " ".join(f"{f'K={k}':>6}" for k in K_VALUES)
           + "  seconds")
     with ProcessPoolExecutor(min(args.workers, len(jobs))) as pool:
